@@ -17,8 +17,8 @@
             android:id="@+id/neon_logo_view"
             android:layout_width="116dp"
             android:layout_height="116dp"
-            android:layout_marginTop="12dp"
-            android:layout_marginBottom="14dp" />
+            android:layout_marginTop="16dp"
+            android:layout_marginBottom="16dp" />
 
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
@@ -50,66 +50,17 @@
                     android:gravity="center"
                     android:text="@string/act_subtitle"
                     android:textColor="#00F0FF"
-                    android:textSize="12sp" />
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
-                    android:gravity="center"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginEnd="6dp"
-                        android:background="#172554"
-                        android:paddingLeft="8dp"
-                        android:paddingTop="4dp"
-                        android:paddingRight="8dp"
-                        android:paddingBottom="4dp"
-                        android:text="RSA-4096"
-                        android:textColor="#38BDF8"
-                        android:textSize="10sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginEnd="6dp"
-                        android:background="#0F292E"
-                        android:paddingLeft="8dp"
-                        android:paddingTop="4dp"
-                        android:paddingRight="8dp"
-                        android:paddingBottom="4dp"
-                        android:text="Zero-Leak"
-                        android:textColor="#2DD4BF"
-                        android:textSize="10sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:background="#2E1065"
-                        android:paddingLeft="8dp"
-                        android:paddingTop="4dp"
-                        android:paddingRight="8dp"
-                        android:paddingBottom="4dp"
-                        android:text="Android 9–16"
-                        android:textColor="#C084FC"
-                        android:textSize="10sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
+                    android:textSize="13sp" />
 
                 <TextView
                     android:id="@+id/tv_device_id"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
+                    android:layout_marginTop="18dp"
                     android:background="#070B14"
                     android:clickable="true"
                     android:focusable="true"
-                    android:padding="10dp"
+                    android:padding="12dp"
                     android:textColor="#94A3B8"
                     android:textSize="11sp"
                     android:typeface="monospace" />
@@ -135,6 +86,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:inputType="textCapCharacters|textNoSuggestions"
+                            android:maxLength="128"
                             android:singleLine="true"
                             android:textColor="#F8FAFC" />
                     </com.google.android.material.textfield.TextInputLayout>
@@ -167,24 +119,13 @@
                     android:id="@+id/btn_activate"
                     android:layout_width="match_parent"
                     android:layout_height="54dp"
-                    android:layout_marginTop="18dp"
+                    android:layout_marginTop="20dp"
                     android:text="@string/act_button"
                     android:textAllCaps="false"
                     android:textSize="15sp"
                     android:textStyle="bold"
                     app:backgroundTint="#2563EB"
                     app:cornerRadius="14dp" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btn_stealth_proof"
-                    style="@style/Widget.Material3.Button.TextButton"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:text="إثبات الحماية والعزل (Stealth Proof)"
-                    android:textAllCaps="false"
-                    android:textColor="#38BDF8"
-                    android:textSize="12sp" />
 
                 <ProgressBar
                     android:id="@+id/progress_activate"
@@ -197,7 +138,7 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="18dp"
+                    android:layout_marginTop="20dp"
                     android:gravity="center"
                     android:text="@string/act_developers"
                     android:textColor="#64748B"

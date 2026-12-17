@@ -75,14 +75,14 @@
     <string name="toast_cache_cleared">Cleared %1$s of temporary staging files</string>
 
     <string name="pref_category_about">About E-Plus Cloner</string>
-    <string name="about_version">E-Plus Cloner v2.0.0 · E-Plus Bot Premium</string>
-    <string name="about_desc">Developed by Omar (OmarOGM) &amp; Amr (amralm405) — E-Plus Bot Team. Server-licensed Android isolation engine with RSA-4096 security, per-clone hardware/AdID/WebView spoofing, and Root/Shizuku/Standard support.</string>
+    <string name="about_version">E-Plus Cloner v2.0.0 · E-Plus Bot</string>
+    <string name="about_desc">Developed by Omar (OmarOGM) &amp; Amr (amralm405) — E-Plus Bot Team. Isolated Android app cloning engine for E-Plus Bot clients (Android 9–16).</string>
 
     <!-- Activation Gate -->
     <string name="act_title">E-Plus Cloner</string>
-    <string name="act_subtitle">E-Plus Bot Premium · Client License Activation</string>
-    <string name="act_key_hint">Enter your E-Plus Bot License Key</string>
-    <string name="act_button">Activate License</string>
+    <string name="act_subtitle">بوابة تفعيل عملاء E-Plus Bot</string>
+    <string name="act_key_hint">أدخل مفتاح التفعيل</string>
+    <string name="act_button">تفعيل الدخول</string>
     <string name="act_developers">Developed by Omar (OmarOGM) &amp; Amr (amralm405) · E-Plus Bot Team</string>
 
     <!-- Permissions and dialogs -->
