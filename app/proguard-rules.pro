@@ -1,11 +1,19 @@
-# E-Plus Cloner R8 / ProGuard Rules
+# E-Plus Cloner R8 / ProGuard Rules (obfuscate LicenseManager while keeping AndroidX & manifest components)
+-dontoptimize
 -keepattributes Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,RuntimeInvisibleAnnotations
--keep class dev.cloneforge.app.** { *; }
+
+-keep public class dev.cloneforge.app.ActivationActivity { *; }
+-keep public class dev.cloneforge.app.MainActivity { *; }
+-keep public class dev.cloneforge.app.CloneForgeApp { *; }
+-keep public class dev.cloneforge.app.CloneService { *; }
+-keep public class dev.cloneforge.app.InstallStatusReceiver { *; }
 -keep class dev.cloneforge.patcher.** { *; }
 
-# Keep AndroidX AppCompat / Material / LayoutInflater$Factory2
--keep class androidx.appcompat.** { *; }
+# Keep AndroidX & Material (prevents AbstractMethodError on LayoutInflater$Factory2)
+-keep class androidx.** { *; }
+-dontwarn androidx.**
 -keep class com.google.android.material.** { *; }
+-dontwarn com.google.android.material.**
 -keepclassmembers class * implements android.view.LayoutInflater$Factory2 { *; }
 -keepclassmembers class * implements android.view.LayoutInflater$Factory { *; }
 
