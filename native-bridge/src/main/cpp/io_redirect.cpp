@@ -289,50 +289,6 @@ static int create_FilteredStatusFd(const char* target_path = nullptr) {
     return mem_fd;
 }
 
-static int create_FilteredMeminfoFd(int ramGb) {
-    int real_fd = orig_openat ? orig_openat(AT_FDCWD, "/proc/meminfo", O_RDONLY, 0)
-                              : static_cast<int>(syscall(__NR_openat, AT_FDCWD, "/proc/meminfo", O_RDONLY, 0));
-    if (real_fd < 0) return real_fd;
-
-    int mem_fd = static_cast<int>(syscall(__NR_memfd_create, "meminfo", MFD_CLOEXEC));
-    if (mem_fd < 0) {
-        return real_fd;
-    }
-
-    FILE* fp = fdopen(real_fd, "r");
-    if (!fp) {
-        close(real_fd);
-        close(mem_fd);
-        return -1;
-    }
-
-    long long totalKb = static_cast<long long>(ramGb) * 1024LL * 1024LL - static_cast<long long>(ramGb) * 38000LL;
-    if (totalKb <= 0) totalKb = static_cast<long long>(ramGb) * 1024LL * 1024LL;
-    long long availKb = static_cast<long long>(totalKb * 0.56);
-    long long freeKb = static_cast<long long>(totalKb * 0.24);
-
-    char line[512];
-    char outbuf[512];
-    while (fgets(line, sizeof(line), fp) != nullptr) {
-        if (strncmp(line, "MemTotal:", 9) == 0) {
-            int len = snprintf(outbuf, sizeof(outbuf), "MemTotal:       %8lld kB\n", totalKb);
-            if (len > 0) write(mem_fd, outbuf, static_cast<size_t>(len));
-        } else if (strncmp(line, "MemFree:", 8) == 0) {
-            int len = snprintf(outbuf, sizeof(outbuf), "MemFree:        %8lld kB\n", freeKb);
-            if (len > 0) write(mem_fd, outbuf, static_cast<size_t>(len));
-        } else if (strncmp(line, "MemAvailable:", 13) == 0) {
-            int len = snprintf(outbuf, sizeof(outbuf), "MemAvailable:   %8lld kB\n", availKb);
-            if (len > 0) write(mem_fd, outbuf, static_cast<size_t>(len));
-        } else {
-            write(mem_fd, line, strlen(line));
-        }
-    }
-
-    fclose(fp);
-    lseek(mem_fd, 0, SEEK_SET);
-    return mem_fd;
-}
-
 static int create_FilteredStatFd(const char* target_path = nullptr) {
     const char* p = (target_path && target_path[0] != '\0') ? target_path : "/proc/self/stat";
     int real_fd = orig_openat ? orig_openat(AT_FDCWD, p, O_RDONLY, 0)
