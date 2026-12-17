@@ -1,9 +1,39 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#060A13</color>
+    <color name="ic_launcher_background">#090D16</color>
 
-    <!-- CloneForge brand accents -->
-    <color name="cf_primary">#B69CFF</color>
-    <color name="cf_on_primary">#28174A</color>
-    <color name="cf_surface_dim">#151823</color>
+    <!-- SSOT E-Plus Dark Theme Tokens -->
+    <color name="eplus_bg_dark">#090D16</color>
+    <color name="eplus_surface_dark">#0F1624</color>
+    <color name="eplus_surface_container_dark">#131C2E</color>
+    <color name="eplus_surface_high_dark">#19253D</color>
+    <color name="eplus_primary_dark">#38BDF8</color>
+    <color name="eplus_on_primary_dark">#041322</color>
+    <color name="eplus_primary_container_dark">#0F2D4A</color>
+    <color name="eplus_on_primary_container_dark">#BAE6FD</color>
+    <color name="eplus_secondary_container_dark">#162A45</color>
+    <color name="eplus_on_secondary_container_dark">#7DD3FC</color>
+    <color name="eplus_on_surface_dark">#F1F5F9</color>
+    <color name="eplus_on_surface_variant_dark">#94A3B8</color>
+    <color name="eplus_outline_dark">#263854</color>
+
+    <!-- SSOT E-Plus Light Theme Tokens -->
+    <color name="eplus_bg_light">#F8FAFC</color>
+    <color name="eplus_surface_light">#FFFFFF</color>
+    <color name="eplus_surface_container_light">#F1F5F9</color>
+    <color name="eplus_surface_high_light">#E2E8F0</color>
+    <color name="eplus_primary_light">#0284C7</color>
+    <color name="eplus_on_primary_light">#FFFFFF</color>
+    <color name="eplus_primary_container_light">#E0F2FE</color>
+    <color name="eplus_on_primary_container_light">#075985</color>
+    <color name="eplus_secondary_container_light">#E0F2FE</color>
+    <color name="eplus_on_secondary_container_light">#0369A1</color>
+    <color name="eplus_on_surface_light">#0F172A</color>
+    <color name="eplus_on_surface_variant_light">#475569</color>
+    <color name="eplus_outline_light">#CBD5E1</color>
+
+    <!-- Legacy aliases kept for compatibility -->
+    <color name="cf_primary">@color/eplus_primary_dark</color>
+    <color name="cf_on_primary">@color/eplus_on_primary_dark</color>
+    <color name="cf_surface_dim">@color/eplus_bg_dark</color>
 </resources>

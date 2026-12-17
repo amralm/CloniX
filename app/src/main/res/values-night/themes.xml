@@ -1,0 +1,20 @@
+<resources>
+    <style name="Theme.CloneForge" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:colorBackground">@color/eplus_bg_dark</item>
+        <item name="colorSurface">@color/eplus_surface_dark</item>
+        <item name="colorSurfaceContainer">@color/eplus_surface_container_dark</item>
+        <item name="colorSurfaceContainerLow">@color/eplus_bg_dark</item>
+        <item name="colorSurfaceContainerHigh">@color/eplus_surface_high_dark</item>
+        <item name="colorPrimary">@color/eplus_primary_dark</item>
+        <item name="colorOnPrimary">@color/eplus_on_primary_dark</item>
+        <item name="colorPrimaryContainer">@color/eplus_primary_container_dark</item>
+        <item name="colorOnPrimaryContainer">@color/eplus_on_primary_container_dark</item>
+        <item name="colorSecondaryContainer">@color/eplus_secondary_container_dark</item>
+        <item name="colorOnSecondaryContainer">@color/eplus_on_secondary_container_dark</item>
+        <item name="colorOnSurface">@color/eplus_on_surface_dark</item>
+        <item name="colorOnSurfaceVariant">@color/eplus_on_surface_variant_dark</item>
+        <item name="colorOutline">@color/eplus_outline_dark</item>
+        <item name="android:statusBarColor">@color/eplus_bg_dark</item>
+        <item name="android:navigationBarColor">@color/eplus_bg_dark</item>
+    </style>
+</resources>

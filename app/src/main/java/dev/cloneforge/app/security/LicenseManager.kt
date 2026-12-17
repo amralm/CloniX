@@ -36,7 +36,14 @@ object LicenseManager {
     private const val KEY_SIG = "lease_sig"
     private const val KEY_USED_DEVICES = "used_devices"
     private const val KEY_MAX_DEVICES = "max_devices"
+    private const val KEY_REMEMBER = "remember_key"
     private const val LEASE_TTL_MS = 15 * 60 * 1000L
+
+    @Volatile
+    private var sessionActivated: Boolean = false
+
+    @Volatile
+    private var sessionLicenseKey: String = ""
 
     private const val RSA_PUBLIC_KEY_B64 =
         "MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAsEtJMF0yAVqrqOsl167y" +
@@ -82,12 +89,21 @@ object LicenseManager {
         return "$mfg $model".trim().ifEmpty { "Android Device" }.take(64)
     }
 
+    fun isRememberKeyEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_REMEMBER, true)
+    }
+
     fun getStoredLicenseKey(context: Context): String {
+        if (sessionLicenseKey.isNotEmpty()) return sessionLicenseKey
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_LICENSE, "").orEmpty().trim()
     }
 
     fun hasValidLocalLease(context: Context): Boolean {
+        if (sessionActivated && sessionLicenseKey.isNotEmpty()) {
+            return true
+        }
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val key = prefs.getString(KEY_LICENSE, "").orEmpty()
         val expiresAt = prefs.getLong(KEY_EXPIRES_AT, 0L)
@@ -104,10 +120,12 @@ object LicenseManager {
     }
 
     fun clearSession(context: Context) {
+        sessionActivated = false
+        sessionLicenseKey = ""
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
     }
 
-    fun activate(context: Context, rawKey: String): ActivationResult {
+    fun activate(context: Context, rawKey: String, rememberKey: Boolean = true): ActivationResult {
         val licenseKey = rawKey.trim().uppercase()
         if (licenseKey.length < 8) {
             return ActivationResult(ok = false, errorMessage = "صيغة مفتاح التفعيل غير صحيحة")
@@ -123,18 +141,19 @@ object LicenseManager {
 
         val resp = postJson("$SERVER_URL/api/cloner/activate", payload)
         if (resp != null) {
-            return parseDedicatedActivateResponse(context, resp, deviceId, nonce)
+            return parseDedicatedActivateResponse(context, resp, deviceId, nonce, rememberKey)
         }
 
         // Live server fallback: /api/license/verify (RSA-4096 VERIFY_V2 signed, zero PC seat consumption)
-        return verifyViaLiveServerV2(context, licenseKey, deviceId)
+        return verifyViaLiveServerV2(context, licenseKey, deviceId, rememberKey)
     }
 
     private fun parseDedicatedActivateResponse(
         context: Context,
         resp: JSONObject,
         deviceId: String,
-        nonce: String
+        nonce: String,
+        rememberKey: Boolean
     ): ActivationResult {
         if (!resp.optBoolean("ok", false)) {
             val code = resp.optString("code", "ERROR")
@@ -165,7 +184,7 @@ object LicenseManager {
             return ActivationResult(ok = false, errorMessage = "فشل التحقق الرقمي من استجابة السيرفر")
         }
 
-        persistLease(context, rKey, plan, customerName, expiresAt, canonical, sig, usedDevices, maxDevices)
+        persistLease(context, rKey, plan, customerName, expiresAt, canonical, sig, usedDevices, maxDevices, rememberKey)
         return ActivationResult(
             ok = true,
             plan = plan,
@@ -178,7 +197,8 @@ object LicenseManager {
     private fun verifyViaLiveServerV2(
         context: Context,
         licenseKey: String,
-        deviceId: String
+        deviceId: String,
+        rememberKey: Boolean
     ): ActivationResult {
         val nonce = generateNonce()
         val payload = JSONObject().apply {
@@ -257,7 +277,7 @@ object LicenseManager {
         val chosenSig = if (verifySigV2.isNotEmpty()) verifySigV2 else legacySig
         val leaseExpiry = System.currentTimeMillis() + LEASE_TTL_MS
 
-        persistLease(context, rKey, plan.ifEmpty { "standard" }, "", leaseExpiry, chosenCanonical, chosenSig, 1, 2)
+        persistLease(context, rKey, plan.ifEmpty { "standard" }, "", leaseExpiry, chosenCanonical, chosenSig, 1, 2, rememberKey)
         return ActivationResult(ok = true, plan = plan.ifEmpty { "standard" }, usedDevices = 1, maxDevices = 2)
     }
 
@@ -270,18 +290,27 @@ object LicenseManager {
         canonical: String,
         sig: String,
         usedDevices: Int,
-        maxDevices: Int
+        maxDevices: Int,
+        rememberKey: Boolean
     ) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-            .putString(KEY_LICENSE, key)
-            .putString(KEY_PLAN, plan)
-            .putString(KEY_CUSTOMER, customerName)
-            .putLong(KEY_EXPIRES_AT, expiresAt)
-            .putString(KEY_CANONICAL, canonical)
-            .putString(KEY_SIG, sig)
-            .putInt(KEY_USED_DEVICES, usedDevices)
-            .putInt(KEY_MAX_DEVICES, maxDevices)
-            .apply()
+        sessionActivated = true
+        sessionLicenseKey = key
+        val editor = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+        if (rememberKey) {
+            editor
+                .putBoolean(KEY_REMEMBER, true)
+                .putString(KEY_LICENSE, key)
+                .putString(KEY_PLAN, plan)
+                .putString(KEY_CUSTOMER, customerName)
+                .putLong(KEY_EXPIRES_AT, expiresAt)
+                .putString(KEY_CANONICAL, canonical)
+                .putString(KEY_SIG, sig)
+                .putInt(KEY_USED_DEVICES, usedDevices)
+                .putInt(KEY_MAX_DEVICES, maxDevices)
+        } else {
+            editor.clear().putBoolean(KEY_REMEMBER, false)
+        }
+        editor.apply()
     }
 
     fun requestForgeTicket(context: Context, targetPackage: String, cloneCount: Int): ForgeTicketResult {
@@ -347,7 +376,7 @@ object LicenseManager {
         }
 
         // Live server fallback: re-verify live RSA-4096 key status via /api/license/verify before allowing forge
-        val liveCheck = verifyViaLiveServerV2(context, licenseKey, deviceId)
+        val liveCheck = verifyViaLiveServerV2(context, licenseKey, deviceId, isRememberKeyEnabled(context))
         if (!liveCheck.ok) {
             clearSession(context)
             return ForgeTicketResult(ok = false, errorMessage = liveCheck.errorMessage)

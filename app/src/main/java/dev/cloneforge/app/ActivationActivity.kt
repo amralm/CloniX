@@ -15,7 +15,9 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.checkbox.MaterialCheckBox
 import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import dev.cloneforge.app.security.ClonerUpdater
 import dev.cloneforge.app.security.LicenseManager
 import dev.cloneforge.app.ui.NeonLogoView
@@ -29,8 +31,9 @@ import kotlinx.coroutines.withContext
 class ActivationActivity : AppCompatActivity() {
 
     private lateinit var neonLogo: NeonLogoView
+    private lateinit var tilKey: TextInputLayout
     private lateinit var editKey: TextInputEditText
-    private lateinit var btnPaste: MaterialButton
+    private lateinit var cbRemember: MaterialCheckBox
     private lateinit var btnActivate: MaterialButton
     private lateinit var progress: ProgressBar
     private lateinit var tvError: TextView
@@ -38,6 +41,7 @@ class ActivationActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        PreferencesManager(this).applyTheme()
 
         if (LicenseManager.hasValidLocalLease(this)) {
             openMain()
@@ -47,8 +51,9 @@ class ActivationActivity : AppCompatActivity() {
         setContentView(R.layout.activity_activation)
 
         neonLogo = findViewById(R.id.neon_logo_view)
+        tilKey = findViewById(R.id.til_license_key)
         editKey = findViewById(R.id.edit_license_key)
-        btnPaste = findViewById(R.id.btn_paste_key)
+        cbRemember = findViewById(R.id.cb_remember_key)
         btnActivate = findViewById(R.id.btn_activate)
         progress = findViewById(R.id.progress_activate)
         tvError = findViewById(R.id.tv_act_error)
@@ -57,8 +62,10 @@ class ActivationActivity : AppCompatActivity() {
         playIntroAnimation()
         ClonerUpdater.checkForUpdate(this)
 
+        cbRemember.isChecked = LicenseManager.isRememberKeyEnabled(this)
+
         val devId = LicenseManager.getDeviceId(this)
-        tvDeviceId.text = "معرف الجهاز (اضغط للنسخ): $devId"
+        tvDeviceId.text = "معرف الجهاز: $devId"
         tvDeviceId.setOnClickListener { v ->
             runCatching {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -68,7 +75,7 @@ class ActivationActivity : AppCompatActivity() {
             }
         }
 
-        btnPaste.setOnClickListener { v ->
+        tilKey.setEndIconOnClickListener { v ->
             runCatching {
                 performSafeHaptic(v)
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -91,9 +98,9 @@ class ActivationActivity : AppCompatActivity() {
         }
 
         val stored = LicenseManager.getStoredLicenseKey(this)
-        if (stored.isNotEmpty()) {
+        if (stored.isNotEmpty() && cbRemember.isChecked) {
             editKey.setText(stored)
-            attemptActivate(stored)
+            attemptActivate(stored, true)
         }
 
         btnActivate.setOnClickListener { v ->
@@ -104,7 +111,7 @@ class ActivationActivity : AppCompatActivity() {
                     showError("يرجى إدخال أو لصق مفتاح التفعيل")
                     return@setOnClickListener
                 }
-                attemptActivate(key)
+                attemptActivate(key, cbRemember.isChecked)
             }
         }
     }
@@ -131,13 +138,13 @@ class ActivationActivity : AppCompatActivity() {
         view.performHapticFeedback(flag)
     }
 
-    private fun attemptActivate(key: String) {
+    private fun attemptActivate(key: String, rememberKey: Boolean) {
         tvError.visibility = View.GONE
         btnActivate.isEnabled = false
         progress.visibility = View.VISIBLE
 
         lifecycleScope.launch(Dispatchers.IO) {
-            val res = LicenseManager.activate(applicationContext, key)
+            val res = LicenseManager.activate(applicationContext, key, rememberKey)
             withContext(Dispatchers.Main) {
                 btnActivate.isEnabled = true
                 progress.visibility = View.GONE

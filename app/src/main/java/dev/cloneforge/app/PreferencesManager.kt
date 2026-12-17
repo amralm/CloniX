@@ -11,7 +11,7 @@ class PreferencesManager(context: Context) {
         context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
 
     var themeMode: Int
-        get() = prefs.getInt(KEY_THEME_MODE, AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
+        get() = prefs.getInt(KEY_THEME_MODE, AppCompatDelegate.MODE_NIGHT_YES)
         set(value) {
             prefs.edit().putInt(KEY_THEME_MODE, value).apply()
             applyTheme()

@@ -3,7 +3,7 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#060A13"
+    android:background="?android:attr/colorBackground"
     android:fillViewport="true">
 
     <LinearLayout
@@ -23,9 +23,9 @@
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            app:cardBackgroundColor="#0F172A"
+            app:cardBackgroundColor="?attr/colorSurfaceContainer"
             app:cardCornerRadius="22dp"
-            app:strokeColor="#1E3A5F"
+            app:strokeColor="?attr/colorOutline"
             app:strokeWidth="1.2dp">
 
             <LinearLayout
@@ -39,7 +39,7 @@
                     android:layout_height="wrap_content"
                     android:gravity="center"
                     android:text="@string/act_title"
-                    android:textColor="#F8FAFC"
+                    android:textColor="?attr/colorOnSurface"
                     android:textSize="26sp"
                     android:textStyle="bold" />
 
@@ -49,7 +49,7 @@
                     android:layout_marginTop="4dp"
                     android:gravity="center"
                     android:text="@string/act_subtitle"
-                    android:textColor="#00F0FF"
+                    android:textColor="?attr/colorPrimary"
                     android:textSize="13sp" />
 
                 <TextView
@@ -57,60 +57,58 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="18dp"
-                    android:background="#070B14"
+                    android:background="?attr/colorSurfaceContainerHigh"
                     android:clickable="true"
+                    android:drawablePadding="8dp"
                     android:focusable="true"
+                    android:gravity="center_vertical"
                     android:padding="12dp"
-                    android:textColor="#94A3B8"
+                    android:textColor="?attr/colorOnSurfaceVariant"
                     android:textSize="11sp"
-                    android:typeface="monospace" />
+                    android:typeface="monospace"
+                    app:drawableEndCompat="@drawable/ic_copy_modern"
+                    app:drawableTint="?attr/colorPrimary" />
 
-                <LinearLayout
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/til_license_key"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="16dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:hint="@string/act_key_hint"
+                    app:boxBackgroundColor="?attr/colorSurface"
+                    app:boxStrokeColor="?attr/colorPrimary"
+                    app:endIconContentDescription="لصق مفتاح التفعيل"
+                    app:endIconDrawable="@drawable/ic_paste_modern"
+                    app:endIconMode="custom"
+                    app:endIconTint="?attr/colorPrimary"
+                    app:hintTextColor="?attr/colorOnSurfaceVariant">
 
-                    <com.google.android.material.textfield.TextInputLayout
-                        android:layout_width="0dp"
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/edit_license_key"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:hint="@string/act_key_hint"
-                        app:boxBackgroundColor="#080D1A"
-                        app:boxStrokeColor="#00F0FF"
-                        app:hintTextColor="#94A3B8">
+                        android:inputType="textCapCharacters|textNoSuggestions"
+                        android:maxLength="128"
+                        android:singleLine="true"
+                        android:textColor="?attr/colorOnSurface" />
+                </com.google.android.material.textfield.TextInputLayout>
 
-                        <com.google.android.material.textfield.TextInputEditText
-                            android:id="@+id/edit_license_key"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:inputType="textCapCharacters|textNoSuggestions"
-                            android:maxLength="128"
-                            android:singleLine="true"
-                            android:textColor="#F8FAFC" />
-                    </com.google.android.material.textfield.TextInputLayout>
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btn_paste_key"
-                        style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:layout_width="wrap_content"
-                        android:layout_height="56dp"
-                        android:layout_marginStart="8dp"
-                        android:minWidth="74dp"
-                        android:text="لصق"
-                        android:textColor="#00F0FF"
-                        android:textSize="13sp"
-                        android:textStyle="bold"
-                        app:cornerRadius="12dp"
-                        app:strokeColor="#0284C7" />
-                </LinearLayout>
+                <com.google.android.material.checkbox.MaterialCheckBox
+                    android:id="@+id/cb_remember_key"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:checked="true"
+                    android:text="حفظ مفتاح التفعيل"
+                    android:textColor="?attr/colorOnSurface"
+                    android:textSize="13sp"
+                    app:buttonTint="?attr/colorPrimary" />
 
                 <TextView
                     android:id="@+id/tv_act_error"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
+                    android:layout_marginTop="8dp"
                     android:textColor="#F87171"
                     android:textSize="13sp"
                     android:visibility="gone" />
@@ -119,12 +117,13 @@
                     android:id="@+id/btn_activate"
                     android:layout_width="match_parent"
                     android:layout_height="54dp"
-                    android:layout_marginTop="20dp"
+                    android:layout_marginTop="14dp"
                     android:text="@string/act_button"
                     android:textAllCaps="false"
+                    android:textColor="?attr/colorOnPrimary"
                     android:textSize="15sp"
                     android:textStyle="bold"
-                    app:backgroundTint="#2563EB"
+                    app:backgroundTint="?attr/colorPrimary"
                     app:cornerRadius="14dp" />
 
                 <ProgressBar
@@ -138,10 +137,10 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="20dp"
+                    android:layout_marginTop="18dp"
                     android:gravity="center"
                     android:text="@string/act_developers"
-                    android:textColor="#64748B"
+                    android:textColor="?attr/colorOnSurfaceVariant"
                     android:textSize="11sp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>

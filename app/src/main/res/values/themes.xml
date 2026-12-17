@@ -1,3 +1,20 @@
 <resources>
-    <style name="Theme.CloneForge" parent="Theme.Material3.DayNight.NoActionBar" />
+    <style name="Theme.CloneForge" parent="Theme.Material3.Light.NoActionBar">
+        <item name="android:colorBackground">@color/eplus_bg_light</item>
+        <item name="colorSurface">@color/eplus_surface_light</item>
+        <item name="colorSurfaceContainer">@color/eplus_surface_container_light</item>
+        <item name="colorSurfaceContainerLow">@color/eplus_bg_light</item>
+        <item name="colorSurfaceContainerHigh">@color/eplus_surface_high_light</item>
+        <item name="colorPrimary">@color/eplus_primary_light</item>
+        <item name="colorOnPrimary">@color/eplus_on_primary_light</item>
+        <item name="colorPrimaryContainer">@color/eplus_primary_container_light</item>
+        <item name="colorOnPrimaryContainer">@color/eplus_on_primary_container_light</item>
+        <item name="colorSecondaryContainer">@color/eplus_secondary_container_light</item>
+        <item name="colorOnSecondaryContainer">@color/eplus_on_secondary_container_light</item>
+        <item name="colorOnSurface">@color/eplus_on_surface_light</item>
+        <item name="colorOnSurfaceVariant">@color/eplus_on_surface_variant_light</item>
+        <item name="colorOutline">@color/eplus_outline_light</item>
+        <item name="android:statusBarColor">@color/eplus_bg_light</item>
+        <item name="android:navigationBarColor">@color/eplus_bg_light</item>
+    </style>
 </resources>
