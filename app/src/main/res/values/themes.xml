@@ -16,5 +16,6 @@
         <item name="colorOutline">@color/eplus_outline_light</item>
         <item name="android:statusBarColor">@color/eplus_bg_light</item>
         <item name="android:navigationBarColor">@color/eplus_bg_light</item>
+        <item name="android:windowLightStatusBar">true</item>
     </style>
 </resources>

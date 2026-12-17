@@ -599,7 +599,7 @@ object LicenseManager {
 
     private fun formatExpiryArabic(iso: String): String {
         val clean = iso.trim()
-        if (clean.isEmpty()) return "مرتبط باشتراك E-Plus Bot (تحقق مستمر)"
+        if (clean.isEmpty()) return "مرتبط باشتراك E-Plus Bot"
         val datePart = if (clean.length >= 10 && clean[4] == '-' && clean[7] == '-') {
             clean.substring(0, 10)
         } else {
