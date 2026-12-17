@@ -3,6 +3,12 @@
 -keep class dev.cloneforge.app.** { *; }
 -keep class dev.cloneforge.patcher.** { *; }
 
+# Keep AndroidX AppCompat / Material / LayoutInflater$Factory2
+-keep class androidx.appcompat.** { *; }
+-keep class com.google.android.material.** { *; }
+-keepclassmembers class * implements android.view.LayoutInflater$Factory2 { *; }
+-keepclassmembers class * implements android.view.LayoutInflater$Factory { *; }
+
 # APK patching, signing & crypto libraries (heavy reflection / SPI)
 -keep class com.reandroid.** { *; }
 -dontwarn com.reandroid.**
