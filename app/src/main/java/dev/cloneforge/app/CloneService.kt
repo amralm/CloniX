@@ -215,6 +215,11 @@ class CloneService : LifecycleService() {
         ))
 
         val compactStorage = PreferencesManager(applicationContext).isCompactStorageEnabled
+        val leaseBindingToken = dev.cloneforge.app.security.LicenseManager.buildCloneBindingToken(
+            applicationContext,
+            targetPackage,
+            dev.cloneforge.patcher.CfConstants.cloneSuffix(index)
+        )
         val result: CloneResult = pipeline.buildAndInstall(
             targetPackage = targetPackage,
             cloneIndex = index,
@@ -225,7 +230,8 @@ class CloneService : LifecycleService() {
             useRoot = rootInstall,
             useShizuku = shizukuInstall,
             compactStorage = compactStorage,
-            serverProfileJson = serverProfileJson
+            serverProfileJson = serverProfileJson,
+            leaseBindingToken = leaseBindingToken
         )
         withContext(Dispatchers.Main.immediate) {
             CloneBus.post(CloneBus.CloneProgressEvent(

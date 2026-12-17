@@ -119,12 +119,16 @@ public class CFComponentFactory extends AppComponentFactory {
             // framework pass'ed in (normally CFBootstrapApplication itself). Only fall back
             // to plain android.app.Application when we injected a bootstrap but lost the name.
             String targetClass = (origAppClass != null && !origAppClass.isEmpty()) ? origAppClass : className;
-            return getDelegate(cl).instantiateApplication(cl, targetClass);
+            Application app = getDelegate(cl).instantiateApplication(cl, targetClass);
+            CloneRuntimeEngine.installLeaseGuard(app);
+            return app;
         } catch (InstantiationException | IllegalAccessException | ClassNotFoundException e) {
             throw e;
         } catch (Throwable t) {
             Log.e(TAG, "Delegate instantiateApplication failed; falling back to platform Application", t);
-            return super.instantiateApplication(cl, className);
+            Application fallback = super.instantiateApplication(cl, className);
+            CloneRuntimeEngine.installLeaseGuard(fallback);
+            return fallback;
         }
     }
 

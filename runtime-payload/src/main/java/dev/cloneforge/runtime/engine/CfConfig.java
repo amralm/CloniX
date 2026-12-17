@@ -28,6 +28,7 @@ public final class CfConfig {
     public String cloneSuffix = "";
     public String origApplication = "";
     public String origFactory = "";
+    public String leaseBinding = "";
     public Map<String, String> authorityMap = new HashMap<>();
     public Map<String, String> permissionMap = new HashMap<>();
     public Map<String, String> accountTypeMap = new HashMap<>();
@@ -58,6 +59,8 @@ public final class CfConfig {
                     cfg.origApplication = reader.nextString();
                 } else if ("orig_factory".equals(name)) {
                     cfg.origFactory = reader.nextString();
+                } else if ("lease_binding".equals(name)) {
+                    cfg.leaseBinding = reader.nextString();
                 } else if ("authority_map".equals(name)) {
                     cfg.authorityMap = readStringMap(reader);
                 } else if ("permission_map".equals(name)) {

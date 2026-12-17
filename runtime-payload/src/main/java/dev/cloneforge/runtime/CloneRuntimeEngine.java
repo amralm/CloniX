@@ -226,6 +226,14 @@ public final class CloneRuntimeEngine {
         return sNativeInitialized.get();
     }
 
+    /** Attaches the continuous E-Plus Bot subscription guard to the clone Application. Never throws. */
+    public static void installLeaseGuard(android.app.Application app) {
+        try {
+            dev.cloneforge.runtime.engine.CloneLeaseGuard.install(app, sConfig, sFilesDir);
+        } catch (Throwable ignored) {
+        }
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Internals
     // ---------------------------------------------------------------------------------------------
@@ -305,6 +313,7 @@ public final class CloneRuntimeEngine {
             merged.cloneSuffix = parsed.cloneSuffix;
             merged.origApplication = parsed.origApplication;
             merged.origFactory = parsed.origFactory;
+            merged.leaseBinding = parsed.leaseBinding;
             merged.authorityMap = new HashMap<>(parsed.authorityMap);
             merged.permissionMap = new HashMap<>(parsed.permissionMap);
             merged.accountTypeMap = new HashMap<>(parsed.accountTypeMap);

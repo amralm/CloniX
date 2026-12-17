@@ -99,7 +99,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
                     android:checked="true"
-                    android:text="حفظ مفتاح التفعيل"
+                    android:text="تذكر المفتاح للدخول التلقائي"
                     android:textColor="?attr/colorOnSurface"
                     android:textSize="13sp"
                     app:buttonTint="?attr/colorPrimary" />

@@ -68,7 +68,8 @@ class CloneForgePipeline(
         useRoot: Boolean = false,
         useShizuku: Boolean = false,
         compactStorage: Boolean = true,
-        serverProfileJson: String? = null
+        serverProfileJson: String? = null,
+        leaseBindingToken: String? = null
     ): CloneResult {
         val cloneSuffix = CfConstants.cloneSuffix(cloneIndex)
         val mutatedPackage = "$targetPackage.$cloneSuffix"
@@ -127,7 +128,8 @@ class CloneForgePipeline(
             val configJson = buildConfigJson(
                 bundle.originalPackageName, mutatedPackage, cloneSuffix,
                 mutation.originalApplicationClass, mutation.originalAppComponentFactory,
-                authorityMap, permissionMap, accountTypeMap, payloadDir
+                authorityMap, permissionMap, accountTypeMap, payloadDir,
+                leaseBindingToken
             )
             val originCert = File(payloadDir, "origin_cert.der")
             originCert.outputStream().use { output -> output.write(bundle.originalCertDer) }
@@ -305,6 +307,7 @@ class CloneForgePipeline(
         permissionMap: Map<String, String>,
         accountTypeMap: Map<String, String>,
         payloadDir: File,
+        leaseBindingToken: String? = null,
     ): File {
         val authorityJson = JSONObject()
         for ((k, v) in authorityMap) authorityJson.put(k, v)
@@ -319,6 +322,7 @@ class CloneForgePipeline(
             .put("clone_suffix", cloneSuffix)
             .put("orig_application", origApplication.orEmpty())
             .put("orig_factory", origFactory.orEmpty())
+            .put("lease_binding", leaseBindingToken.orEmpty())
             .put("authority_map", authorityJson)
             .put("permission_map", permissionJson)
             .put("account_type_map", accountTypeJson)

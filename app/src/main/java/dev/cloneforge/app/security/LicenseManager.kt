@@ -3,6 +3,7 @@ package dev.cloneforge.app.security
 import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Base64
 import org.json.JSONObject
@@ -18,11 +19,14 @@ import java.security.PublicKey
 import java.security.SecureRandom
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
+import java.text.SimpleDateFormat
+import java.time.Instant
+import java.util.Locale
+import java.util.TimeZone
 
 /**
- * Server-Side License Authority & RSA-4096 Capability Lease Verifier for E-Plus Cloner.
- * Primary: /api/cloner/activate & /api/cloner/forge-ticket (CLONER_LEASE_V1 / CLONER_FORGE_V1).
- * Live Compatible Fallback: /api/license/verify (VERIFY_V2 RSA-4096 signed verification without consuming PC seats).
+ * Server-Side License Authority & Monotonic Capability Lease Verifier for E-Plus Cloner.
+ * Enforces live server verification on every cold start and periodic heartbeat — zero lifetime/offline bypass.
  */
 object LicenseManager {
 
@@ -31,19 +35,44 @@ object LicenseManager {
     private const val KEY_LICENSE = "license_key"
     private const val KEY_PLAN = "plan"
     private const val KEY_CUSTOMER = "customer_name"
-    private const val KEY_EXPIRES_AT = "lease_expires_at"
-    private const val KEY_CANONICAL = "lease_canonical"
-    private const val KEY_SIG = "lease_sig"
-    private const val KEY_USED_DEVICES = "used_devices"
-    private const val KEY_MAX_DEVICES = "max_devices"
+    private const val KEY_SUB_EXPIRY_ISO = "sub_expiry_iso"
     private const val KEY_REMEMBER = "remember_key"
-    private const val LEASE_TTL_MS = 15 * 60 * 1000L
+
+    /** 12-minute monotonic capability lease matching E-Plus Bot. */
+    private const val LEASE_TTL_MS = 12 * 60 * 1000L
 
     @Volatile
     private var sessionActivated: Boolean = false
 
     @Volatile
     private var sessionLicenseKey: String = ""
+
+    @Volatile
+    private var sessionPlan: String = ""
+
+    @Volatile
+    private var sessionCustomerName: String = ""
+
+    @Volatile
+    private var sessionSubscriptionExpiresAtIso: String = ""
+
+    @Volatile
+    private var sessionSubscriptionExpiresAtMs: Long = 0L
+
+    @Volatile
+    private var trustedServerNowAtVerifyMs: Long = 0L
+
+    @Volatile
+    private var verifiedAtElapsedMs: Long = 0L
+
+    @Volatile
+    private var leaseExpiresAtElapsedMs: Long = 0L
+
+    @Volatile
+    private var sessionUsedDevices: Int = 1
+
+    @Volatile
+    private var sessionMaxDevices: Int = 2
 
     private const val RSA_PUBLIC_KEY_B64 =
         "MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAsEtJMF0yAVqrqOsl167y" +
@@ -59,13 +88,28 @@ object LicenseManager {
         "S0YfHyjtf7d3wdutqI3KUKqq5F7C7DSsrFBDwrE5eXQ6JyHZzSFx6+xMTWSf2bys" +
         "KHrjnmNKAHBJw/eGsHezvmECAwEAAQ=="
 
+    enum class RevalidateStatus { VALID, DENIED, NETWORK_ERROR }
+
+    data class RevalidateResult(
+        val status: RevalidateStatus,
+        val message: String = ""
+    )
+
+    data class SessionSummary(
+        val maskedKey: String,
+        val planDisplay: String,
+        val expiryDisplay: String,
+        val lastSyncSecondsAgo: Long
+    )
+
     data class ActivationResult(
         val ok: Boolean,
         val plan: String = "",
         val customerName: String = "",
         val usedDevices: Int = 0,
         val maxDevices: Int = 2,
-        val errorMessage: String = ""
+        val errorMessage: String = "",
+        val isNetworkError: Boolean = false
     )
 
     data class ForgeTicketResult(
@@ -100,33 +144,94 @@ object LicenseManager {
             .getString(KEY_LICENSE, "").orEmpty().trim()
     }
 
-    fun hasValidLocalLease(context: Context): Boolean {
-        if (sessionActivated && sessionLicenseKey.isNotEmpty()) {
-            return true
-        }
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val key = prefs.getString(KEY_LICENSE, "").orEmpty()
-        val expiresAt = prefs.getLong(KEY_EXPIRES_AT, 0L)
-        val canonical = prefs.getString(KEY_CANONICAL, "").orEmpty()
-        val sig = prefs.getString(KEY_SIG, "").orEmpty()
-        if (key.isEmpty() || canonical.isEmpty() || sig.isEmpty() || expiresAt <= System.currentTimeMillis()) {
+    /**
+     * Checks whether the current process holds an active, un-expired monotonic capability lease.
+     * Cold starts ALWAYS return false so every app launch verifies live with the server.
+     */
+    fun hasActiveInMemoryLease(): Boolean {
+        if (!sessionActivated || sessionLicenseKey.isEmpty()) return false
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (verifiedAtElapsedMs <= 0L || nowElapsed >= leaseExpiresAtElapsedMs) {
+            invalidateActiveLease()
             return false
         }
-        val deviceId = getDeviceId(context)
-        if (!canonical.contains("|$key|") || !canonical.contains("|$deviceId|")) {
+        val estimatedServerNowMs = if (trustedServerNowAtVerifyMs > 0L) {
+            trustedServerNowAtVerifyMs + (nowElapsed - verifiedAtElapsedMs).coerceAtLeast(0L)
+        } else {
+            System.currentTimeMillis()
+        }
+        if (sessionSubscriptionExpiresAtMs > 0L && estimatedServerNowMs >= sessionSubscriptionExpiresAtMs) {
+            invalidateActiveLease()
             return false
         }
-        return verifyRsaSignature(canonical, sig)
+        return true
+    }
+
+    /** Alias kept for compatibility — never trusts stale offline prefs across cold launches. */
+    fun hasValidLocalLease(@Suppress("UNUSED_PARAMETER") context: Context): Boolean {
+        return hasActiveInMemoryLease()
+    }
+
+    fun needsBackgroundRevalidation(minIntervalMs: Long = 60_000L): Boolean {
+        if (!sessionActivated || verifiedAtElapsedMs <= 0L) return true
+        return (SystemClock.elapsedRealtime() - verifiedAtElapsedMs) >= minIntervalMs
+    }
+
+    /** Clears only the active in-memory lease, preserving saved key text if Remember Key is enabled. */
+    fun invalidateActiveLease() {
+        sessionActivated = false
+        verifiedAtElapsedMs = 0L
+        leaseExpiresAtElapsedMs = 0L
+    }
+
+    /** Full logout: clears active in-memory lease AND removes stored key from SharedPreferences. */
+    fun logout(context: Context) {
+        invalidateActiveLease()
+        sessionLicenseKey = ""
+        sessionPlan = ""
+        sessionCustomerName = ""
+        sessionSubscriptionExpiresAtIso = ""
+        sessionSubscriptionExpiresAtMs = 0L
+        trustedServerNowAtVerifyMs = 0L
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_LICENSE)
+            .remove(KEY_PLAN)
+            .remove(KEY_CUSTOMER)
+            .remove(KEY_SUB_EXPIRY_ISO)
+            .apply()
     }
 
     fun clearSession(context: Context) {
-        sessionActivated = false
-        sessionLicenseKey = ""
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+        logout(context)
+    }
+
+    fun getSessionSummary(context: Context): SessionSummary {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val rawKey = getStoredLicenseKey(context)
+        val masked = maskKey(rawKey)
+        val rawPlan = sessionPlan.ifEmpty { prefs.getString(KEY_PLAN, "standard").orEmpty() }
+            .ifEmpty { "standard" }
+        val planDisplay = rawPlan.replaceFirstChar {
+            if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString()
+        }
+        val iso = sessionSubscriptionExpiresAtIso.ifEmpty {
+            prefs.getString(KEY_SUB_EXPIRY_ISO, "").orEmpty()
+        }
+        val expiryDisplay = formatExpiryArabic(iso)
+        val lastSyncSec = if (verifiedAtElapsedMs > 0L) {
+            ((SystemClock.elapsedRealtime() - verifiedAtElapsedMs) / 1000L).coerceAtLeast(0L)
+        } else 0L
+        return SessionSummary(
+            maskedKey = masked,
+            planDisplay = planDisplay,
+            expiryDisplay = expiryDisplay,
+            lastSyncSecondsAgo = lastSyncSec
+        )
     }
 
     fun activate(context: Context, rawKey: String, rememberKey: Boolean = true): ActivationResult {
-        val licenseKey = rawKey.trim().uppercase()
+        val licenseKey = rawKey.trim().uppercase(Locale.US)
         if (licenseKey.length < 8) {
             return ActivationResult(ok = false, errorMessage = "صيغة مفتاح التفعيل غير صحيحة")
         }
@@ -144,8 +249,25 @@ object LicenseManager {
             return parseDedicatedActivateResponse(context, resp, deviceId, nonce, rememberKey)
         }
 
-        // Live server fallback: /api/license/verify (RSA-4096 VERIFY_V2 signed, zero PC seat consumption)
+        // Live server fallback: /api/license/verify (VERIFY_V2 signed verification without consuming PC seats)
         return verifyViaLiveServerV2(context, licenseKey, deviceId, rememberKey)
+    }
+
+    fun revalidateLive(context: Context): RevalidateResult {
+        val key = getStoredLicenseKey(context)
+        if (key.isEmpty()) {
+            invalidateActiveLease()
+            return RevalidateResult(RevalidateStatus.DENIED, "يرجى إدخال مفتاح التفعيل")
+        }
+        val res = activate(context, key, isRememberKeyEnabled(context))
+        return when {
+            res.ok -> RevalidateResult(RevalidateStatus.VALID)
+            res.isNetworkError -> RevalidateResult(RevalidateStatus.NETWORK_ERROR, res.errorMessage)
+            else -> {
+                invalidateActiveLease()
+                RevalidateResult(RevalidateStatus.DENIED, res.errorMessage)
+            }
+        }
     }
 
     private fun parseDedicatedActivateResponse(
@@ -172,6 +294,8 @@ object LicenseManager {
         val issuedAt = lease.optLong("issuedAt", 0L)
         val expiresAt = lease.optLong("expiresAt", 0L)
         val customerName = lease.optString("customerName", "")
+        val subExpiryIso = lease.optString("licenseExpiresAt", "")
+            .let { if (it.equals("null", ignoreCase = true)) "" else it }
         val usedDevices = lease.optInt("usedDevices", 1)
         val maxDevices = lease.optInt("maxDevices", 2)
 
@@ -184,7 +308,24 @@ object LicenseManager {
             return ActivationResult(ok = false, errorMessage = "فشل التحقق الرقمي من استجابة السيرفر")
         }
 
-        persistLease(context, rKey, plan, customerName, expiresAt, canonical, sig, usedDevices, maxDevices, rememberKey)
+        val subExpiryMs = parseExpiryMs(subExpiryIso)
+        val nowRef = if (issuedAt > 0L) issuedAt else System.currentTimeMillis()
+        if (subExpiryMs > 0L && nowRef >= subExpiryMs) {
+            return ActivationResult(ok = false, errorMessage = mapServerError("LICENSE_EXPIRED", ""))
+        }
+
+        persistActiveSession(
+            context = context,
+            key = rKey,
+            plan = plan,
+            customerName = customerName,
+            subExpiryIso = subExpiryIso,
+            subExpiryMs = subExpiryMs,
+            trustedServerNowMs = issuedAt,
+            usedDevices = usedDevices,
+            maxDevices = maxDevices,
+            rememberKey = rememberKey
+        )
         return ActivationResult(
             ok = true,
             plan = plan,
@@ -207,7 +348,11 @@ object LicenseManager {
             put("nonce", nonce)
         }
         val resp = postJson("$SERVER_URL/api/license/verify", payload)
-            ?: return ActivationResult(ok = false, errorMessage = "تعذر الاتصال بسيرفر التراخيص — تأكد من الإنترنت")
+            ?: return ActivationResult(
+                ok = false,
+                errorMessage = "تعذر الاتصال بسيرفر التراخيص — تأكد من الإنترنت",
+                isNetworkError = true
+            )
 
         val code = resp.optString("code", "ERROR")
         val rKey = resp.optString("licenseKey", licenseKey)
@@ -218,6 +363,10 @@ object LicenseManager {
         val validFlag = resp.optBoolean("valid", false)
         val plan = resp.optString("plan", "")
         val expiresAtStr = resp.optString("expiresAt", "")
+            .let { if (it.equals("null", ignoreCase = true)) "" else it }
+        val expiryFallbackStr = resp.optString("expiry", "")
+            .let { if (it.equals("null", ignoreCase = true)) "" else it }
+        val effectiveSubExpiryIso = expiresAtStr.ifEmpty { expiryFallbackStr }
         val allowEdit = resp.optBoolean("allowEditAccounts", false)
         val accountsVer = resp.optInt("accountsVersion", 0)
         val minAllowedVer = resp.optString("minAllowedVersion", "")
@@ -271,30 +420,57 @@ object LicenseManager {
             return ActivationResult(ok = false, errorMessage = mapServerError(code, reason))
         }
 
-        val chosenCanonical = if (verifySigV2.isNotEmpty()) canonicalV2 else {
-            "${validFlag}|${resp.optBoolean("updateRequired", false)}|${resp.optString("reason", "")}|$rKey|$deviceId"
+        val subExpiryMs = parseExpiryMs(effectiveSubExpiryIso)
+        val nowRef = if (trustedNow > 0L) trustedNow else System.currentTimeMillis()
+        if (subExpiryMs > 0L && nowRef >= subExpiryMs) {
+            return ActivationResult(ok = false, errorMessage = mapServerError("LICENSE_EXPIRED", ""))
         }
-        val chosenSig = if (verifySigV2.isNotEmpty()) verifySigV2 else legacySig
-        val leaseExpiry = System.currentTimeMillis() + LEASE_TTL_MS
 
-        persistLease(context, rKey, plan.ifEmpty { "standard" }, "", leaseExpiry, chosenCanonical, chosenSig, 1, 2, rememberKey)
-        return ActivationResult(ok = true, plan = plan.ifEmpty { "standard" }, usedDevices = 1, maxDevices = 2)
+        persistActiveSession(
+            context = context,
+            key = rKey,
+            plan = plan.ifEmpty { "standard" },
+            customerName = "",
+            subExpiryIso = effectiveSubExpiryIso,
+            subExpiryMs = subExpiryMs,
+            trustedServerNowMs = trustedNow,
+            usedDevices = 1,
+            maxDevices = 2,
+            rememberKey = rememberKey
+        )
+        return ActivationResult(
+            ok = true,
+            plan = plan.ifEmpty { "standard" },
+            usedDevices = 1,
+            maxDevices = 2
+        )
     }
 
-    private fun persistLease(
+    private fun persistActiveSession(
         context: Context,
         key: String,
         plan: String,
         customerName: String,
-        expiresAt: Long,
-        canonical: String,
-        sig: String,
+        subExpiryIso: String,
+        subExpiryMs: Long,
+        trustedServerNowMs: Long,
         usedDevices: Int,
         maxDevices: Int,
         rememberKey: Boolean
     ) {
+        val nowElapsed = SystemClock.elapsedRealtime()
         sessionActivated = true
         sessionLicenseKey = key
+        sessionPlan = plan
+        sessionCustomerName = customerName
+        sessionSubscriptionExpiresAtIso = subExpiryIso
+        sessionSubscriptionExpiresAtMs = subExpiryMs
+        trustedServerNowAtVerifyMs = trustedServerNowMs
+        verifiedAtElapsedMs = nowElapsed
+        leaseExpiresAtElapsedMs = nowElapsed + LEASE_TTL_MS
+        sessionUsedDevices = usedDevices
+        sessionMaxDevices = maxDevices
+
         val editor = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
         if (rememberKey) {
             editor
@@ -302,20 +478,21 @@ object LicenseManager {
                 .putString(KEY_LICENSE, key)
                 .putString(KEY_PLAN, plan)
                 .putString(KEY_CUSTOMER, customerName)
-                .putLong(KEY_EXPIRES_AT, expiresAt)
-                .putString(KEY_CANONICAL, canonical)
-                .putString(KEY_SIG, sig)
-                .putInt(KEY_USED_DEVICES, usedDevices)
-                .putInt(KEY_MAX_DEVICES, maxDevices)
+                .putString(KEY_SUB_EXPIRY_ISO, subExpiryIso)
         } else {
-            editor.clear().putBoolean(KEY_REMEMBER, false)
+            editor
+                .putBoolean(KEY_REMEMBER, false)
+                .remove(KEY_LICENSE)
+                .remove(KEY_PLAN)
+                .remove(KEY_CUSTOMER)
+                .remove(KEY_SUB_EXPIRY_ISO)
         }
         editor.apply()
     }
 
     fun requestForgeTicket(context: Context, targetPackage: String, cloneCount: Int): ForgeTicketResult {
         val licenseKey = getStoredLicenseKey(context)
-        if (licenseKey.isEmpty()) {
+        if (licenseKey.isEmpty() || !hasActiveInMemoryLease()) {
             return ForgeTicketResult(ok = false, errorMessage = "يرجى تفعيل التطبيق بمفتاح الاشتراك أولاً")
         }
         val deviceId = getDeviceId(context)
@@ -333,8 +510,8 @@ object LicenseManager {
             if (!resp.optBoolean("ok", false)) {
                 val code = resp.optString("code", "ERROR")
                 val err = resp.optString("error", "Forge authorization denied ($code)")
-                if (code == "LICENSE_REVOKED" || code == "TAMPER_FLAGGED" || code == "LICENSE_EXPIRED" || code == "INVALID_KEY") {
-                    clearSession(context)
+                if (code == "LICENSE_REVOKED" || code == "TAMPER_FLAGGED" || code == "LICENSE_EXPIRED" || code == "INVALID_KEY" || code == "COMMISSION_PAYMENT_REQUIRED") {
+                    invalidateActiveLease()
                 }
                 return ForgeTicketResult(ok = false, errorMessage = mapServerError(code, err))
             }
@@ -375,13 +552,87 @@ object LicenseManager {
             return ForgeTicketResult(ok = true, profilesJson = list)
         }
 
-        // Live server fallback: re-verify live RSA-4096 key status via /api/license/verify before allowing forge
+        // Live server fallback: re-verify live key status via /api/license/verify before allowing forge
         val liveCheck = verifyViaLiveServerV2(context, licenseKey, deviceId, isRememberKeyEnabled(context))
         if (!liveCheck.ok) {
-            clearSession(context)
+            if (!liveCheck.isNetworkError) {
+                invalidateActiveLease()
+            }
             return ForgeTicketResult(ok = false, errorMessage = liveCheck.errorMessage)
         }
         return ForgeTicketResult(ok = true, profilesJson = emptyList())
+    }
+
+    /**
+     * Builds an obfuscated binding token embedded inside cloned APKs so each clone
+     * stays tied to the active E-Plus Bot subscription without exposing the raw key in plaintext.
+     */
+    fun buildCloneBindingToken(context: Context, origPkg: String, cloneSuffix: String): String {
+        val key = getStoredLicenseKey(context)
+        if (key.isEmpty()) return ""
+        val hostDeviceId = getDeviceId(context)
+        val plain = "$key|$hostDeviceId".toByteArray(StandardCharsets.UTF_8)
+        val seed = "EPlusBindV1|$origPkg|$cloneSuffix"
+        val out = ByteArray(plain.size)
+        var counter = 0
+        var offset = 0
+        while (offset < plain.size) {
+            val block = MessageDigest.getInstance("SHA-256")
+                .digest("$seed|$counter".toByteArray(StandardCharsets.UTF_8))
+            val take = minOf(block.size, plain.size - offset)
+            for (i in 0 until take) {
+                out[offset + i] = (plain[offset + i].toInt() xor block[i].toInt()).toByte()
+            }
+            offset += take
+            counter++
+        }
+        return Base64.encodeToString(out, Base64.NO_WRAP)
+    }
+
+    private fun maskKey(raw: String): String {
+        val clean = raw.trim()
+        if (clean.length <= 8) return clean.ifEmpty { "غير مفعل" }
+        val head = clean.take(5)
+        val tail = clean.takeLast(5)
+        return "$head-•••••-$tail"
+    }
+
+    private fun formatExpiryArabic(iso: String): String {
+        val clean = iso.trim()
+        if (clean.isEmpty()) return "مرتبط باشتراك E-Plus Bot (تحقق مستمر)"
+        val datePart = if (clean.length >= 10 && clean[4] == '-' && clean[7] == '-') {
+            clean.substring(0, 10)
+        } else {
+            clean
+        }
+        return "صالح حتى $datePart"
+    }
+
+    private fun parseExpiryMs(raw: String): Long {
+        val s = raw.trim()
+        if (s.isEmpty() || s.equals("null", ignoreCase = true)) return 0L
+        s.toLongOrNull()?.let { num ->
+            return if (num in 1..9_999_999_999L) num * 1000L else num
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { return Instant.parse(s).toEpochMilli() }
+        }
+        val patterns = arrayOf(
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'",
+            "yyyy-MM-dd HH:mm:ss",
+            "yyyy-MM-dd"
+        )
+        for (pat in patterns) {
+            val parsed = runCatching {
+                val sdf = SimpleDateFormat(pat, Locale.US)
+                sdf.timeZone = TimeZone.getTimeZone("UTC")
+                val dt = sdf.parse(s) ?: return@runCatching 0L
+                if (pat == "yyyy-MM-dd") dt.time + 86_399_000L else dt.time
+            }.getOrDefault(0L)
+            if (parsed > 0L) return parsed
+        }
+        return 0L
     }
 
     private fun mapServerError(code: String, fallback: String): String {

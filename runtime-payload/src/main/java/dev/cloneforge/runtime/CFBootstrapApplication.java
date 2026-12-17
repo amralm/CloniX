@@ -82,6 +82,7 @@ public class CFBootstrapApplication extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        CloneRuntimeEngine.installLeaseGuard(this);
         try {
             driveOriginalOnCreate();
         } catch (Throwable t) {

@@ -14,3 +14,7 @@ app/src/main/assets/cloneforge/native/
 .kotlin/
 
 releases/
+
+.signing/
+*.jks
+*.keystore

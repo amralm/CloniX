@@ -38,10 +38,13 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.textfield.TextInputEditText
+import dev.cloneforge.app.security.LicenseManager
 import dev.cloneforge.patcher.installer.RootHelper
 import dev.cloneforge.patcher.installer.ShizukuInstaller
 import rikka.shizuku.Shizuku
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -113,6 +116,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnClonesBatchRemove: MaterialButton
 
     // Tab 3: Settings views
+    private lateinit var tvLicenseMaskedKey: TextView
+    private lateinit var tvLicensePlanBadge: TextView
+    private lateinit var tvLicenseExpiryInfo: TextView
+    private lateinit var btnLicenseRefresh: MaterialButton
+    private lateinit var btnLicenseLogout: MaterialButton
     private lateinit var rowTheme: View
     private lateinit var tvThemeSummary: TextView
     private lateinit var switchPrefHue: MaterialSwitch
@@ -161,7 +169,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!dev.cloneforge.app.security.LicenseManager.hasValidLocalLease(this)) {
+        if (!LicenseManager.hasActiveInMemoryLease()) {
             startActivity(Intent(this, ActivationActivity::class.java))
             finish()
             return
@@ -179,6 +187,7 @@ class MainActivity : AppCompatActivity() {
 
         loadInstalledApps()
         collectCloneBus()
+        startLicenseHeartbeat()
         Shizuku.addBinderReceivedListenerSticky(shizukuBinderReceivedListener)
         Shizuku.addBinderDeadListener(shizukuBinderDeadListener)
         Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
@@ -245,6 +254,11 @@ class MainActivity : AppCompatActivity() {
         btnClonesBatchRemove = tabClonesView.findViewById(R.id.btn_clones_batch_remove)
 
         // Settings tab views
+        tvLicenseMaskedKey = tabSettingsView.findViewById(R.id.tv_license_masked_key)
+        tvLicensePlanBadge = tabSettingsView.findViewById(R.id.tv_license_plan_badge)
+        tvLicenseExpiryInfo = tabSettingsView.findViewById(R.id.tv_license_expiry_info)
+        btnLicenseRefresh = tabSettingsView.findViewById(R.id.btn_license_refresh)
+        btnLicenseLogout = tabSettingsView.findViewById(R.id.btn_license_logout)
         rowTheme = tabSettingsView.findViewById(R.id.row_setting_theme)
         tvThemeSummary = tabSettingsView.findViewById(R.id.tv_theme_summary)
         switchPrefHue = tabSettingsView.findViewById(R.id.switch_pref_hue)
@@ -603,6 +617,37 @@ class MainActivity : AppCompatActivity() {
         }
 
         rowClearCache.setOnClickListener { clearStagingCache() }
+
+        btnLicenseRefresh.setOnClickListener {
+            btnLicenseRefresh.isEnabled = false
+            lifecycleScope.launch(Dispatchers.IO) {
+                val res = LicenseManager.revalidateLive(applicationContext)
+                withContext(Dispatchers.Main) {
+                    btnLicenseRefresh.isEnabled = true
+                    when (res.status) {
+                        LicenseManager.RevalidateStatus.VALID -> {
+                            updateLicenseCardUi()
+                            Toast.makeText(this@MainActivity, "تم التحقق — الاشتراك نشط ومربوط بالسيرفر", Toast.LENGTH_SHORT).show()
+                        }
+                        LicenseManager.RevalidateStatus.DENIED -> {
+                            kickToActivation(res.message)
+                        }
+                        LicenseManager.RevalidateStatus.NETWORK_ERROR -> {
+                            Toast.makeText(this@MainActivity, res.message, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+        }
+
+        btnLicenseLogout.setOnClickListener {
+            LicenseManager.logout(this)
+            val intent = Intent(this, ActivationActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            }
+            startActivity(intent)
+            finish()
+        }
     }
 
     private fun updateSettingsUi() {
@@ -657,7 +702,53 @@ class MainActivity : AppCompatActivity() {
             switchPrefRoot.isChecked = false
         }
 
+        updateLicenseCardUi()
         updateCacheSummary()
+    }
+
+    private fun updateLicenseCardUi() {
+        val summary = LicenseManager.getSessionSummary(this)
+        tvLicenseMaskedKey.text = summary.maskedKey
+        tvLicensePlanBadge.text = "${summary.planDisplay} · متصل ومربوط بالبوت"
+        tvLicenseExpiryInfo.text = summary.expiryDisplay
+    }
+
+    private fun kickToActivation(reason: String) {
+        if (isFinishing || isDestroyed) return
+        LicenseManager.invalidateActiveLease()
+        Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
+        val intent = Intent(this, ActivationActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            putExtra(ActivationActivity.EXTRA_KICKOUT_REASON, reason)
+        }
+        startActivity(intent)
+        finish()
+    }
+
+    private fun startLicenseHeartbeat() {
+        lifecycleScope.launch {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (isActive) {
+                    delay(180_000L)
+                    val res = withContext(Dispatchers.IO) {
+                        LicenseManager.revalidateLive(applicationContext)
+                    }
+                    when (res.status) {
+                        LicenseManager.RevalidateStatus.VALID -> updateLicenseCardUi()
+                        LicenseManager.RevalidateStatus.DENIED -> {
+                            kickToActivation(res.message)
+                            break
+                        }
+                        LicenseManager.RevalidateStatus.NETWORK_ERROR -> {
+                            if (!LicenseManager.hasActiveInMemoryLease()) {
+                                kickToActivation("انتهت جلسة التحقق — تأكد من الإنترنت لإعادة التحقق من المفتاح")
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun showThemeDialog() {
@@ -736,6 +827,22 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (!LicenseManager.hasActiveInMemoryLease()) {
+            kickToActivation("انتهت الجلسة — جاري إعادة التحقق من المفتاح")
+            return
+        }
+        if (LicenseManager.needsBackgroundRevalidation(60_000L)) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                val res = LicenseManager.revalidateLive(applicationContext)
+                withContext(Dispatchers.Main) {
+                    if (res.status == LicenseManager.RevalidateStatus.DENIED) {
+                        kickToActivation(res.message)
+                    } else if (res.status == LicenseManager.RevalidateStatus.VALID) {
+                        updateLicenseCardUi()
+                    }
+                }
+            }
+        }
         renderClones()
         updateSettingsUi()
         val request = pendingRequest
@@ -820,6 +927,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openClone(entry: CloneHistoryStore.CloneEntry) {
+        if (!LicenseManager.hasActiveInMemoryLease()) {
+            kickToActivation("يرجى تأكيد صلاحية المفتاح أولاً")
+            return
+        }
         val launch = packageManager.getLaunchIntentForPackage(entry.clonePackage)
         if (launch != null) {
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -1398,6 +1509,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startCloneService(request: PendingCloneRequest) {
+        if (!LicenseManager.hasActiveInMemoryLease()) {
+            kickToActivation("يرجى تأكيد صلاحية المفتاح أولاً")
+            return
+        }
         val intent = Intent(this, CloneService::class.java).apply {
             if (request.targetPackages.size == 1 && request.app != null) {
                 putExtra(CloneService.EXTRA_TARGET_PACKAGE, request.targetPackages[0])

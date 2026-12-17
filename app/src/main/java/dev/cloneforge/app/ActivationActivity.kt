@@ -27,8 +27,13 @@ import kotlinx.coroutines.withContext
 
 /**
  * Mandatory E-Plus Bot client license gate.
+ * Every cold start verifies live with the E-Plus server before entering MainActivity.
  */
 class ActivationActivity : AppCompatActivity() {
+
+    companion object {
+        const val EXTRA_KICKOUT_REASON = "extra_kickout_reason"
+    }
 
     private lateinit var neonLogo: NeonLogoView
     private lateinit var tilKey: TextInputLayout
@@ -43,7 +48,8 @@ class ActivationActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         PreferencesManager(this).applyTheme()
 
-        if (LicenseManager.hasValidLocalLease(this)) {
+        val kickoutReason = intent?.getStringExtra(EXTRA_KICKOUT_REASON)?.trim().orEmpty()
+        if (kickoutReason.isEmpty() && LicenseManager.hasActiveInMemoryLease()) {
             openMain()
             return
         }
@@ -100,6 +106,11 @@ class ActivationActivity : AppCompatActivity() {
         val stored = LicenseManager.getStoredLicenseKey(this)
         if (stored.isNotEmpty() && cbRemember.isChecked) {
             editKey.setText(stored)
+        }
+
+        if (kickoutReason.isNotEmpty()) {
+            showError(kickoutReason)
+        } else if (stored.isNotEmpty() && cbRemember.isChecked) {
             attemptActivate(stored, true)
         }
 
@@ -141,12 +152,14 @@ class ActivationActivity : AppCompatActivity() {
     private fun attemptActivate(key: String, rememberKey: Boolean) {
         tvError.visibility = View.GONE
         btnActivate.isEnabled = false
+        btnActivate.text = "جاري التحقق من الاشتراك..."
         progress.visibility = View.VISIBLE
 
         lifecycleScope.launch(Dispatchers.IO) {
             val res = LicenseManager.activate(applicationContext, key, rememberKey)
             withContext(Dispatchers.Main) {
                 btnActivate.isEnabled = true
+                btnActivate.text = getString(R.string.act_button)
                 progress.visibility = View.GONE
                 if (res.ok) {
                     openMain()
