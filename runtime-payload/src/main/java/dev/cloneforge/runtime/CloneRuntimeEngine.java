@@ -89,6 +89,16 @@ public final class CloneRuntimeEngine {
     private static native void nativeInitHooks(String origPkg, String clonePkg,
                                                String cleanOriginApkPath, String installedBaseApkPath);
 
+    private static native void nativeSetDeviceProfile(String[] keys, String[] values, int ramGb);
+
+    /** Pushes spoofed system properties and RAM size to native C++ hooks. Never throws. */
+    public static void setNativeDeviceProfile(String[] keys, String[] values, int ramGb) {
+        try {
+            nativeSetDeviceProfile(keys, values, ramGb);
+        } catch (Throwable ignored) {
+        }
+    }
+
     private CloneRuntimeEngine() {
     }
 

@@ -43,6 +43,7 @@
 #include <cstdio>
 #include <mutex>
 #include <atomic>
+#include <unordered_map>
 #include "shadowhook.h"
 
 #define LOG_TAG "CloneForgeNative"
@@ -54,6 +55,11 @@ static std::string g_orig_pkg;
 static std::string g_clone_pkg;
 static std::string g_clean_origin_apk_path;
 static std::string g_installed_base_apk_path;
+
+static std::mutex g_identity_mutex;
+static std::unordered_map<std::string, std::string> g_identity_props;
+static std::atomic<bool> g_identity_props_ready{false};
+static std::atomic<int> g_ram_gb{0};
 
 using openat_func_t = int (*)(int dirfd, const char* pathname, int flags, mode_t mode);
 using open_func_t = int (*)(const char* pathname, int flags, mode_t mode);
@@ -283,6 +289,50 @@ static int create_FilteredStatusFd(const char* target_path = nullptr) {
     return mem_fd;
 }
 
+static int create_FilteredMeminfoFd(int ramGb) {
+    int real_fd = orig_openat ? orig_openat(AT_FDCWD, "/proc/meminfo", O_RDONLY, 0)
+                              : static_cast<int>(syscall(__NR_openat, AT_FDCWD, "/proc/meminfo", O_RDONLY, 0));
+    if (real_fd < 0) return real_fd;
+
+    int mem_fd = static_cast<int>(syscall(__NR_memfd_create, "meminfo", MFD_CLOEXEC));
+    if (mem_fd < 0) {
+        return real_fd;
+    }
+
+    FILE* fp = fdopen(real_fd, "r");
+    if (!fp) {
+        close(real_fd);
+        close(mem_fd);
+        return -1;
+    }
+
+    long long totalKb = static_cast<long long>(ramGb) * 1024LL * 1024LL - static_cast<long long>(ramGb) * 38000LL;
+    if (totalKb <= 0) totalKb = static_cast<long long>(ramGb) * 1024LL * 1024LL;
+    long long availKb = static_cast<long long>(totalKb * 0.56);
+    long long freeKb = static_cast<long long>(totalKb * 0.24);
+
+    char line[512];
+    char outbuf[512];
+    while (fgets(line, sizeof(line), fp) != nullptr) {
+        if (strncmp(line, "MemTotal:", 9) == 0) {
+            int len = snprintf(outbuf, sizeof(outbuf), "MemTotal:       %8lld kB\n", totalKb);
+            if (len > 0) write(mem_fd, outbuf, static_cast<size_t>(len));
+        } else if (strncmp(line, "MemFree:", 8) == 0) {
+            int len = snprintf(outbuf, sizeof(outbuf), "MemFree:        %8lld kB\n", freeKb);
+            if (len > 0) write(mem_fd, outbuf, static_cast<size_t>(len));
+        } else if (strncmp(line, "MemAvailable:", 13) == 0) {
+            int len = snprintf(outbuf, sizeof(outbuf), "MemAvailable:   %8lld kB\n", availKb);
+            if (len > 0) write(mem_fd, outbuf, static_cast<size_t>(len));
+        } else {
+            write(mem_fd, line, strlen(line));
+        }
+    }
+
+    fclose(fp);
+    lseek(mem_fd, 0, SEEK_SET);
+    return mem_fd;
+}
+
 static int create_FilteredStatFd(const char* target_path = nullptr) {
     const char* p = (target_path && target_path[0] != '\0') ? target_path : "/proc/self/stat";
     int real_fd = orig_openat ? orig_openat(AT_FDCWD, p, O_RDONLY, 0)
@@ -353,6 +403,50 @@ static int create_FilteredMountsFd(const char* target_path = nullptr) {
             }
         }
         write(mem_fd, s_line.c_str(), s_line.size());
+    }
+
+    fclose(fp);
+    lseek(mem_fd, 0, SEEK_SET);
+    return mem_fd;
+}
+
+static int create_FilteredMeminfoFd(int ramGb) {
+    int real_fd = orig_openat ? orig_openat(AT_FDCWD, "/proc/meminfo", O_RDONLY, 0)
+                              : static_cast<int>(syscall(__NR_openat, AT_FDCWD, "/proc/meminfo", O_RDONLY, 0));
+    if (real_fd < 0) return real_fd;
+
+    int mem_fd = static_cast<int>(syscall(__NR_memfd_create, "meminfo", MFD_CLOEXEC));
+    if (mem_fd < 0) {
+        return real_fd;
+    }
+
+    FILE* fp = fdopen(real_fd, "r");
+    if (!fp) {
+        close(real_fd);
+        close(mem_fd);
+        return -1;
+    }
+
+    long long totalKb = static_cast<long long>(ramGb) * 1024LL * 1024LL - static_cast<long long>(ramGb) * 38000LL;
+    if (totalKb <= 0) totalKb = static_cast<long long>(ramGb) * 1024LL * 1024LL;
+    long long availKb = static_cast<long long>(totalKb * 0.56);
+    long long freeKb = static_cast<long long>(totalKb * 0.24);
+
+    char line[512];
+    char outbuf[512];
+    while (fgets(line, sizeof(line), fp) != nullptr) {
+        if (strncmp(line, "MemTotal:", 9) == 0) {
+            int len = snprintf(outbuf, sizeof(outbuf), "MemTotal:       %8lld kB\n", totalKb);
+            if (len > 0) write(mem_fd, outbuf, static_cast<size_t>(len));
+        } else if (strncmp(line, "MemFree:", 8) == 0) {
+            int len = snprintf(outbuf, sizeof(outbuf), "MemFree:        %8lld kB\n", freeKb);
+            if (len > 0) write(mem_fd, outbuf, static_cast<size_t>(len));
+        } else if (strncmp(line, "MemAvailable:", 13) == 0) {
+            int len = snprintf(outbuf, sizeof(outbuf), "MemAvailable:   %8lld kB\n", availKb);
+            if (len > 0) write(mem_fd, outbuf, static_cast<size_t>(len));
+        } else {
+            write(mem_fd, line, strlen(line));
+        }
     }
 
     fclose(fp);
@@ -435,6 +529,11 @@ static int hooked_openat(int dirfd, const char* pathname, int flags, mode_t mode
     if (pathname != nullptr) {
         if (!g_hooks_active.load(std::memory_order_acquire) || orig_openat == nullptr) {
             return static_cast<int>(syscall(__NR_openat, dirfd, pathname, flags, mode));
+        }
+        int ramGb = g_ram_gb.load(std::memory_order_acquire);
+        if (ramGb > 0 && strcmp(pathname, "/proc/meminfo") == 0) {
+            int fd = create_FilteredMeminfoFd(ramGb);
+            if (fd >= 0) return fd;
         }
         if (!is_TrustedSystemCaller(caller)) {
             if (is_ProcMapsPath(pathname)) {
@@ -760,6 +859,18 @@ static int hooked_statvfs(const char* path, struct statvfs* buf) {
 
 static int hooked_system_property_get(const char* name, char* value) {
     if (!name || !value) return 0;
+    if (g_identity_props_ready.load(std::memory_order_acquire)) {
+        std::lock_guard<std::mutex> lock(g_identity_mutex);
+        auto it = g_identity_props.find(name);
+        if (it != g_identity_props.end()) {
+            const std::string& v = it->second;
+            size_t max_len = PROP_VALUE_MAX - 1;
+            size_t copy_len = std::min(v.size(), max_len);
+            memcpy(value, v.data(), copy_len);
+            value[copy_len] = '\0';
+            return static_cast<int>(copy_len);
+        }
+    }
     void* caller = __builtin_return_address(0);
     if (!is_TrustedSystemCaller(caller)) {
         if (strcmp(name, "ro.debuggable") == 0) {
@@ -947,5 +1058,43 @@ Java_dev_cloneforge_runtime_CloneRuntimeEngine_nativeInitHooks(
         LOGI("Native I/O redirection hooks active for %s -> %s (originApk=%s)",
              g_orig_pkg.c_str(), g_clone_pkg.c_str(), g_clean_origin_apk_path.c_str());
     }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_cloneforge_runtime_CloneRuntimeEngine_nativeSetDeviceProfile(
+        JNIEnv* env,
+        jclass /* clazz */,
+        jobjectArray jKeys,
+        jobjectArray jValues,
+        jint ramGb) {
+    std::unordered_map<std::string, std::string> next_props;
+    if (jKeys != nullptr && jValues != nullptr) {
+        jsize len = env->GetArrayLength(jKeys);
+        jsize vlen = env->GetArrayLength(jValues);
+        if (vlen < len) len = vlen;
+        for (jsize i = 0; i < len; ++i) {
+            auto jKey = static_cast<jstring>(env->GetObjectArrayElement(jKeys, i));
+            auto jVal = static_cast<jstring>(env->GetObjectArrayElement(jValues, i));
+            if (jKey != nullptr && jVal != nullptr) {
+                const char* ck = env->GetStringUTFChars(jKey, nullptr);
+                const char* cv = env->GetStringUTFChars(jVal, nullptr);
+                if (ck != nullptr && cv != nullptr) {
+                    next_props[ck] = cv;
+                }
+                if (ck != nullptr) env->ReleaseStringUTFChars(jKey, ck);
+                if (cv != nullptr) env->ReleaseStringUTFChars(jVal, cv);
+            }
+            if (jKey != nullptr) env->DeleteLocalRef(jKey);
+            if (jVal != nullptr) env->DeleteLocalRef(jVal);
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_identity_mutex);
+        g_identity_props = std::move(next_props);
+    }
+    g_ram_gb.store(static_cast<int>(ramGb), std::memory_order_release);
+    g_identity_props_ready.store(true, std::memory_order_release);
+    LOGI("Native device profile updated (props=%zu, ramGb=%d)",
+         g_identity_props.size(), static_cast<int>(ramGb));
 }
 

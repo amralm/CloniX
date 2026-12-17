@@ -99,6 +99,9 @@ public final class SignatureSpoofHook {
                             }
 
                             if (requestedPkg != null) {
+                                if (isHiddenPackage(requestedPkg)) {
+                                    return null;
+                                }
                                 boolean isTarget = mClonePkg.equals(requestedPkg) || mOriginalPkg.equals(requestedPkg);
                                 Object result = method.invoke(real, args);
                                 if (isTarget && result instanceof PackageInfo) {
@@ -113,6 +116,9 @@ public final class SignatureSpoofHook {
                         if ("getApplicationInfo".equals(methodName) && args != null && args.length >= 1
                                 && args[0] instanceof String) {
                             String requestedPkg = (String) args[0];
+                            if (isHiddenPackage(requestedPkg)) {
+                                return null;
+                            }
                             boolean isTarget = mClonePkg.equals(requestedPkg) || mOriginalPkg.equals(requestedPkg);
                             if (mOriginalPkg.equals(requestedPkg)) {
                                 args[0] = mClonePkg;
@@ -125,6 +131,14 @@ public final class SignatureSpoofHook {
                                     ai.processName = mOriginalPkg;
                                 }
                             }
+                            return result;
+                        }
+
+                        // 2b. getInstalledPackages / getInstalledApplications — hide CloniX & sibling clones
+                        if ("getInstalledPackages".equals(methodName)
+                                || "getInstalledApplications".equals(methodName)) {
+                            Object result = method.invoke(real, args);
+                            filterInstalledList(result);
                             return result;
                         }
 
@@ -375,32 +389,90 @@ public final class SignatureSpoofHook {
         return originalInfo;
     }
 
+    private boolean isHiddenPackage(String pkg) {
+        return pkg != null && (pkg.startsWith("dev.cloneforge")
+                || (pkg.startsWith(mOriginalPkg + ".cf") && !pkg.equals(mClonePkg)));
+    }
+
+    private void filterInstalledList(Object result) {
+        if (result == null) return;
+        java.util.List<?> rawList = extractList(result);
+        if (rawList == null) return;
+        java.util.Iterator<?> it = rawList.iterator();
+        while (it.hasNext()) {
+            Object item = it.next();
+            if (item instanceof PackageInfo) {
+                PackageInfo pi = (PackageInfo) item;
+                if (isHiddenPackage(pi.packageName) || mOriginalPkg.equals(pi.packageName)) {
+                    it.remove();
+                } else if (mClonePkg.equals(pi.packageName)) {
+                    pi.packageName = mOriginalPkg;
+                    if (pi.applicationInfo != null) {
+                        pi.applicationInfo.packageName = mOriginalPkg;
+                        if (mClonePkg.equals(pi.applicationInfo.processName)) {
+                            pi.applicationInfo.processName = mOriginalPkg;
+                        }
+                    }
+                }
+            } else if (item instanceof android.content.pm.ApplicationInfo) {
+                android.content.pm.ApplicationInfo ai = (android.content.pm.ApplicationInfo) item;
+                if (isHiddenPackage(ai.packageName) || mOriginalPkg.equals(ai.packageName)) {
+                    it.remove();
+                } else if (mClonePkg.equals(ai.packageName)) {
+                    ai.packageName = mOriginalPkg;
+                    if (mClonePkg.equals(ai.processName)) {
+                        ai.processName = mOriginalPkg;
+                    }
+                }
+            }
+        }
+    }
+
+    private java.util.List<?> extractList(Object result) {
+        if (result instanceof java.util.List) {
+            return (java.util.List<?>) result;
+        }
+        try {
+            Method getList = result.getClass().getMethod("getList");
+            getList.setAccessible(true);
+            Object list = getList.invoke(result);
+            if (list instanceof java.util.List) {
+                return (java.util.List<?>) list;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
     private void patchIntentResult(Object result) {
         if (result == null) return;
         if (result instanceof android.content.pm.ResolveInfo) {
             patchResolveInfo((android.content.pm.ResolveInfo) result);
-        } else if (result instanceof java.util.List) {
-            for (Object item : (java.util.List<?>) result) {
-                if (item instanceof android.content.pm.ResolveInfo) {
-                    patchResolveInfo((android.content.pm.ResolveInfo) item);
-                }
-            }
         } else {
-            // Handle ParceledListSlice
-            try {
-                Method getList = result.getClass().getMethod("getList");
-                getList.setAccessible(true);
-                Object list = getList.invoke(result);
-                if (list instanceof java.util.List) {
-                    for (Object item : (java.util.List<?>) list) {
-                        if (item instanceof android.content.pm.ResolveInfo) {
-                            patchResolveInfo((android.content.pm.ResolveInfo) item);
+            java.util.List<?> list = extractList(result);
+            if (list != null) {
+                java.util.Iterator<?> it = list.iterator();
+                while (it.hasNext()) {
+                    Object item = it.next();
+                    if (item instanceof android.content.pm.ResolveInfo) {
+                        android.content.pm.ResolveInfo ri = (android.content.pm.ResolveInfo) item;
+                        String pkg = resolvePackageName(ri);
+                        if (isHiddenPackage(pkg) || mOriginalPkg.equals(pkg)) {
+                            it.remove();
+                        } else {
+                            patchResolveInfo(ri);
                         }
                     }
                 }
-            } catch (Throwable ignored) {
             }
         }
+    }
+
+    private String resolvePackageName(android.content.pm.ResolveInfo ri) {
+        if (ri == null) return null;
+        android.content.pm.ComponentInfo ci = ri.activityInfo != null ? ri.activityInfo :
+                (ri.serviceInfo != null ? ri.serviceInfo : ri.providerInfo);
+        return ci != null ? ci.packageName : null;
     }
 
     private void patchResolveInfo(android.content.pm.ResolveInfo ri) {

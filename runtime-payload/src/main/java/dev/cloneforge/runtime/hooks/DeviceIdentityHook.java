@@ -14,9 +14,13 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.WeakHashMap;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -31,6 +35,17 @@ public final class DeviceIdentityHook {
 
     private static volatile VirtualDeviceProfile sProfile;
     private static volatile boolean sInitialized = false;
+    private static volatile String sRealModel = Build.MODEL;
+    private static volatile String sRealBuildId = Build.ID;
+    private static volatile String sRealManufacturer = Build.MANUFACTURER;
+    private static volatile String sRealBrand = Build.BRAND;
+
+    private static final Map<Object, String> sBinderDescriptorCache =
+            Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Set<Class<?>> sHookedWebSettingsClasses =
+            Collections.synchronizedSet(new HashSet<>());
+    private static final Map<Object, Boolean> sSanitizedWebSettings =
+            Collections.synchronizedMap(new WeakHashMap<>());
 
     private DeviceIdentityHook() {
     }
@@ -320,11 +335,40 @@ public final class DeviceIdentityHook {
         }
 
         if (sProfile != null) {
+            sRealModel = Build.MODEL;
+            sRealBuildId = Build.ID;
+            sRealManufacturer = Build.MANUFACTURER;
+            sRealBrand = Build.BRAND;
             applyProxyProperties(sProfile);
             patchBuildFields(sProfile);
+            pushProfileToNative(sProfile);
         }
 
         installLsplantHooks();
+    }
+
+    private static void pushProfileToNative(VirtualDeviceProfile p) {
+        try {
+            Map<String, String> propMap = buildPropMap(p);
+            String[] keys = new String[propMap.size()];
+            String[] values = new String[propMap.size()];
+            int idx = 0;
+            for (Map.Entry<String, String> entry : propMap.entrySet()) {
+                keys[idx] = entry.getKey();
+                values[idx] = entry.getValue() != null ? entry.getValue() : "";
+                idx++;
+            }
+            int ramGb = 0;
+            try {
+                if (p.ramGb != null && !p.ramGb.isEmpty()) {
+                    ramGb = Integer.parseInt(p.ramGb);
+                }
+            } catch (Throwable ignored) {
+            }
+            dev.cloneforge.runtime.CloneRuntimeEngine.setNativeDeviceProfile(keys, values, ramGb);
+        } catch (Throwable t) {
+            Log.w(TAG, "pushProfileToNative failed (non-fatal)", t);
+        }
     }
 
     private static void applyProxyProperties(VirtualDeviceProfile p) {
@@ -1066,11 +1110,14 @@ public final class DeviceIdentityHook {
             Log.w(TAG, "identity hook Build.getSerial failed (skipped)", t);
         }
 
-        // 10. WebSettings.getDefaultUserAgent / getUserAgentString & System.getProperty("http.agent")
+        // 10. WebSettings.getDefaultUserAgent / WebView.getSettings() & System.getProperty("http.agent")
         try {
             Class<?> ws = Class.forName("android.webkit.WebSettings");
             Method m = ws.getDeclaredMethod("getDefaultUserAgent", Context.class);
-            HookerHandler ua = (hooker, args) -> p.userAgent;
+            HookerHandler ua = (hooker, args) -> {
+                Object ret = hooker.invokeBackup(args);
+                return sanitizeUserAgent(ret instanceof String ? (String) ret : null, p);
+            };
             if (Hooker.hook(m, ua) != null) {
                 installedCount++;
             }
@@ -1081,10 +1128,16 @@ public final class DeviceIdentityHook {
         try {
             Class<?> ws = Class.forName("android.webkit.WebSettings");
             for (Method m : ws.getDeclaredMethods()) {
+                if (Modifier.isAbstract(m.getModifiers())) {
+                    continue;
+                }
                 if ("getUserAgentString".equals(m.getName())
                         && m.getReturnType() == String.class
                         && m.getParameterCount() == 0) {
-                    HookerHandler uas = (hooker, args) -> p.userAgent;
+                    HookerHandler uas = (hooker, args) -> {
+                        Object ret = hooker.invokeBackup(args);
+                        return sanitizeUserAgent(ret instanceof String ? (String) ret : null, p);
+                    };
                     if (Hooker.hook(m, uas) != null) {
                         installedCount++;
                     }
@@ -1092,6 +1145,34 @@ public final class DeviceIdentityHook {
             }
         } catch (Throwable t) {
             Log.w(TAG, "identity hook WebSettings.getUserAgentString failed (skipped)", t);
+        }
+
+        try {
+            Class<?> wv = Class.forName("android.webkit.WebView");
+            Method getSettings = wv.getDeclaredMethod("getSettings");
+            HookerHandler settingsHook = (hooker, args) -> {
+                Object ret = hooker.invokeBackup(args);
+                if (ret instanceof android.webkit.WebSettings) {
+                    android.webkit.WebSettings settings = (android.webkit.WebSettings) ret;
+                    hookConcreteWebSettingsClass(settings.getClass(), p);
+                    if (sSanitizedWebSettings.put(settings, Boolean.TRUE) == null) {
+                        try {
+                            String cur = settings.getUserAgentString();
+                            String sanitized = sanitizeUserAgent(cur, p);
+                            if (sanitized != null && !sanitized.equals(cur)) {
+                                settings.setUserAgentString(sanitized);
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+                return ret;
+            };
+            if (Hooker.hook(getSettings, settingsHook) != null) {
+                installedCount++;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "identity hook WebView.getSettings failed (skipped)", t);
         }
 
         try {
@@ -1110,6 +1191,70 @@ public final class DeviceIdentityHook {
             }
         } catch (Throwable t) {
             Log.w(TAG, "identity hook System.getProperty failed (skipped)", t);
+        }
+
+        // 10b. BinderProxy.transact: intercept GMS AdvertisingId & Play InstallReferrer IPC
+        try {
+            Class<?> bpCls = Class.forName("android.os.BinderProxy");
+            Method transact = bpCls.getDeclaredMethod(
+                    "transact", int.class, android.os.Parcel.class, android.os.Parcel.class, int.class);
+            HookerHandler binderHandler = (hooker, args) -> {
+                if (args != null && args.length >= 5
+                        && args[0] instanceof android.os.IBinder
+                        && args[1] instanceof Integer
+                        && (Integer) args[1] == 1
+                        && args[3] instanceof android.os.Parcel
+                        && args[4] instanceof Integer
+                        && (((Integer) args[4]) & android.os.IBinder.FLAG_ONEWAY) == 0) {
+                    android.os.IBinder binder = (android.os.IBinder) args[0];
+                    String descriptor = sBinderDescriptorCache.get(binder);
+                    if (descriptor == null) {
+                        try {
+                            descriptor = binder.getInterfaceDescriptor();
+                        } catch (Throwable ignored) {
+                        }
+                        if (descriptor == null) {
+                            descriptor = "";
+                        }
+                        sBinderDescriptorCache.put(binder, descriptor);
+                    }
+                    if ("com.google.android.gms.ads.identifier.internal.IAdvertisingIdService".equals(descriptor)) {
+                        try {
+                            hooker.invokeBackup(args);
+                        } catch (Throwable ignored) {
+                        }
+                        android.os.Parcel reply = (android.os.Parcel) args[3];
+                        reply.setDataSize(0);
+                        reply.setDataPosition(0);
+                        reply.writeNoException();
+                        reply.writeString(p.advertisingId);
+                        reply.setDataPosition(0);
+                        return Boolean.TRUE;
+                    }
+                    if ("com.google.android.finsky.externalreferrer.IGetInstallReferrerService".equals(descriptor)) {
+                        android.os.Bundle bundle = new android.os.Bundle();
+                        bundle.putString("install_referrer", "utm_source=google-play&utm_medium=organic");
+                        bundle.putLong("referrer_click_timestamp_seconds", 0L);
+                        bundle.putLong("install_begin_timestamp_seconds",
+                                (System.currentTimeMillis() / 1000L) - 180L);
+                        bundle.putBoolean("google_play_instant", false);
+                        android.os.Parcel reply = (android.os.Parcel) args[3];
+                        reply.setDataSize(0);
+                        reply.setDataPosition(0);
+                        reply.writeNoException();
+                        reply.writeInt(1);
+                        bundle.writeToParcel(reply, 0);
+                        reply.setDataPosition(0);
+                        return Boolean.TRUE;
+                    }
+                }
+                return hooker.invokeBackup(args);
+            };
+            if (Hooker.hook(transact, binderHandler) != null) {
+                installedCount++;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "identity hook BinderProxy.transact failed (skipped)", t);
         }
 
         // 11. GPU GLES10 / GLES20 / GLES30 / GLES31 / GLES32 glGetString(int)
@@ -1202,6 +1347,68 @@ public final class DeviceIdentityHook {
                 + " gpu=" + p.glRenderer
                 + " android_id=" + p.androidId
                 + " hooks=" + installedCount);
+    }
+
+    private static void hookConcreteWebSettingsClass(Class<?> cls, VirtualDeviceProfile p) {
+        if (cls == null || !sHookedWebSettingsClasses.add(cls)) {
+            return;
+        }
+        try {
+            Method getUa = cls.getDeclaredMethod("getUserAgentString");
+            if (!Modifier.isAbstract(getUa.getModifiers())) {
+                Hooker.hook(getUa, (hooker, args) -> {
+                    Object ret = hooker.invokeBackup(args);
+                    return sanitizeUserAgent(ret instanceof String ? (String) ret : null, p);
+                });
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            Method setUa = cls.getDeclaredMethod("setUserAgentString", String.class);
+            if (!Modifier.isAbstract(setUa.getModifiers())) {
+                Hooker.hook(setUa, (hooker, args) -> {
+                    if (args != null && args.length >= 2 && args[1] instanceof String) {
+                        Object[] copy = args.clone();
+                        copy[1] = sanitizeUserAgent((String) args[1], p);
+                        return hooker.invokeBackup(copy);
+                    }
+                    return hooker.invokeBackup(args);
+                });
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String sanitizeUserAgent(String ua, VirtualDeviceProfile p) {
+        if (p == null) {
+            return ua;
+        }
+        if (ua == null || ua.isEmpty()) {
+            return p.userAgent;
+        }
+        String out = ua;
+        int start = out.indexOf("(Linux; Android ");
+        if (start >= 0) {
+            int end = out.indexOf(')', start);
+            if (end > start) {
+                String replacement = "(Linux; Android " + p.release + "; " + p.model
+                        + " Build/" + p.buildId + "; wv)";
+                out = out.substring(0, start) + replacement + out.substring(end + 1);
+            }
+        }
+        if (sRealModel != null && sRealModel.length() >= 3) {
+            out = out.replace(sRealModel, p.model);
+        }
+        if (sRealBuildId != null && sRealBuildId.length() >= 3) {
+            out = out.replace(sRealBuildId, p.buildId);
+        }
+        if (sRealManufacturer != null && sRealManufacturer.length() >= 3) {
+            out = out.replace(sRealManufacturer, p.manufacturer);
+        }
+        if (sRealBrand != null && sRealBrand.length() >= 3) {
+            out = out.replace(sRealBrand, p.brand);
+        }
+        return out;
     }
 
     private static int installTelephonyIdentityHooks(VirtualDeviceProfile p) {
