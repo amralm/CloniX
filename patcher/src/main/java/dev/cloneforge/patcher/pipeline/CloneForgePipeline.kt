@@ -66,7 +66,8 @@ class CloneForgePipeline(
         silent: Boolean,
         badgeEnabled: Boolean = true,
         useRoot: Boolean = false,
-        useShizuku: Boolean = false
+        useShizuku: Boolean = false,
+        compactStorage: Boolean = true
     ): CloneResult {
         val cloneSuffix = CfConstants.cloneSuffix(cloneIndex)
         val mutatedPackage = "$targetPackage.$cloneSuffix"
@@ -79,10 +80,12 @@ class CloneForgePipeline(
             val bundle = ApkIngestor(context).ingestInstalledPackage(targetPackage, cloneIndex)
             stagingDir = bundle.stagingDir
 
-            // Keep a pristine copy of the ORIGINAL, unmutated base.apk for the
-            // native openat() redirect hook (spec 6.2 rule 1) before mutation.
+            // Keep a pristine copy of the ORIGINAL, unmutated base.apk only when
+            // compactStorage is disabled (saves ~50% APK/storage size per clone).
             val originApkBin = File(stagingDir, "origin_apk.bin")
-            bundle.baseApk.copyTo(originApkBin, overwrite = true)
+            if (!compactStorage) {
+                bundle.baseApk.copyTo(originApkBin, overwrite = true)
+            }
 
             // ------------------------------------------------------------
             // Phase 2: Manifest + resources.arsc mutation (spec 3)
@@ -151,11 +154,13 @@ class CloneForgePipeline(
 
             progress(PROGRESS_PAYLOAD, "Injecting runtime payload")
             val injectedBase = File(stagingDir, "base.injected.apk")
-            val extraAssets = mapOf(
-                CfConstants.APK_ASSET_CONFIG to configJson,
-                CfConstants.APK_ASSET_CERT to originCert,
-                CfConstants.APK_ASSET_ORIGIN_APK to originApkBin,
-            )
+            val extraAssets = LinkedHashMap<String, File>().apply {
+                put(CfConstants.APK_ASSET_CONFIG, configJson)
+                put(CfConstants.APK_ASSET_CERT, originCert)
+                if (!compactStorage && originApkBin.isFile) {
+                    put(CfConstants.APK_ASSET_ORIGIN_APK, originApkBin)
+                }
+            }
             PayloadInjector.inject(
                 targetApk = bundle.baseApk,
                 outApk = injectedBase,

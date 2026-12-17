@@ -189,6 +189,7 @@ class CloneService : LifecycleService() {
             sessionId = -1
         ))
 
+        val compactStorage = PreferencesManager(applicationContext).isCompactStorageEnabled
         val result: CloneResult = pipeline.buildAndInstall(
             targetPackage = targetPackage,
             cloneIndex = index,
@@ -197,7 +198,8 @@ class CloneService : LifecycleService() {
             silent = silent,
             badgeEnabled = addNumberIcon,
             useRoot = rootInstall,
-            useShizuku = shizukuInstall
+            useShizuku = shizukuInstall,
+            compactStorage = compactStorage
         )
         withContext(Dispatchers.Main.immediate) {
             CloneBus.post(CloneBus.CloneProgressEvent(

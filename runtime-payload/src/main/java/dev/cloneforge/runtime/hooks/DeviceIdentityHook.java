@@ -1,5 +1,6 @@
 package dev.cloneforge.runtime.hooks;
 
+import android.app.ActivityManager;
 import android.content.Context;
 import android.os.Build;
 import android.util.Base64;
@@ -21,19 +22,7 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * Subsystem 5 — Per-Clone Hardware & Telemetry Identity Isolation (Spec §5.4).
- *
- * On first launch a VirtualDeviceProfile is generated for THIS clone (keyed off clone_pkg via
- * HMAC-SHA256 over a per-clone SecureRandom device seed, paired with a realistic 2024-2025
- * DevicePreset) and persisted to {@code files/.cf_identity.json} with 0600-style permissions.
- *
- * Spoofing layers installed in-process (zero external Xposed/reboot required):
- *  - android.os.Build & Build$VERSION static fields (reflection)
- *  - android.os.Build#getSerial() (LSPlant)
- *  - android.os.SystemProperties#get(String) / get(String, String) (LSPlant)
- *  - android.provider.Settings$NameValueCache#getStringForUser & Settings$Secure#getString* (LSPlant)
- *  - android.webkit.WebSettings#getDefaultUserAgent(Context) & System#getProperty("http.agent") (LSPlant)
- *  - TelephonyManager, MediaDrm, NetworkInterface, WifiInfo, AdvertisingIdClient$Info, BluetoothAdapter
+ * Subsystem 5 — Per-Clone Hardware, GPU, CPU, RAM, Proxy & Telemetry Identity Isolation.
  */
 public final class DeviceIdentityHook {
 
@@ -72,13 +61,19 @@ public final class DeviceIdentityHook {
         final String btBaseName;
         final String serialPrefix;
         final String userAgent;
+        final String glVendor;
+        final String glRenderer;
+        final String glVersion;
+        final String cpuCores;
+        final String ramGb;
 
         DevicePreset(
                 String brand, String manufacturer, String model, String device, String product,
                 String board, String hardware, String socModel, String socManufacturer,
                 String bootloader, String fingerprint, String buildId, String display,
                 String incremental, String release, String securityPatch, String host, String user,
-                String macOui, String btBaseName, String serialPrefix, String userAgent) {
+                String macOui, String btBaseName, String serialPrefix, String userAgent,
+                String glVendor, String glRenderer, String glVersion, String cpuCores, String ramGb) {
             this.brand = brand;
             this.manufacturer = manufacturer;
             this.model = model;
@@ -101,6 +96,11 @@ public final class DeviceIdentityHook {
             this.btBaseName = btBaseName;
             this.serialPrefix = serialPrefix;
             this.userAgent = userAgent;
+            this.glVendor = glVendor;
+            this.glRenderer = glRenderer;
+            this.glVersion = glVersion;
+            this.cpuCores = cpuCores;
+            this.ramGb = ramGb;
         }
     }
 
@@ -111,7 +111,8 @@ public final class DeviceIdentityHook {
             "samsung/e1sxxx/e1s:15/AP3A.240905.015.A2/S921BXXU4AYB2:user/release-keys",
             "AP3A.240905.015.A2", "AP3A.240905.015.A2.S921BXXU4AYB2", "S921BXXU4AYB2",
             "15", "2025-02-01", "21DK7720", "dpi", "A4:50:46", "Galaxy S24", "R5CX",
-            "Mozilla/5.0 (Linux; Android 15; SM-S921B Build/AP3A.240905.015.A2; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/133.0.6943.89 Mobile Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 15; SM-S921B Build/AP3A.240905.015.A2; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/133.0.6943.89 Mobile Safari/537.36",
+            "Samsung Electronics Co., Ltd.", "Samsung Xclipse 940", "OpenGL ES 3.2 v1.r47p0", "10", "8"
         ),
         new DevicePreset(
             "samsung", "samsung", "SM-S928B", "e3q", "e3qxxx",
@@ -119,7 +120,8 @@ public final class DeviceIdentityHook {
             "samsung/e3qxxx/e3q:15/AP3A.240905.015.A2/S928BXXU4AYB1:user/release-keys",
             "AP3A.240905.015.A2", "AP3A.240905.015.A2.S928BXXU4AYB1", "S928BXXU4AYB1",
             "15", "2025-02-01", "SWDK4112", "dpi", "BC:76:5E", "Galaxy S24 Ultra", "R5CX",
-            "Mozilla/5.0 (Linux; Android 15; SM-S928B Build/AP3A.240905.015.A2; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/133.0.6943.89 Mobile Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 15; SM-S928B Build/AP3A.240905.015.A2; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/133.0.6943.89 Mobile Safari/537.36",
+            "Qualcomm", "Adreno (TM) 750", "OpenGL ES 3.2 V@0762.12", "8", "12"
         ),
         new DevicePreset(
             "samsung", "samsung", "SM-S911B", "dm1q", "dm1qxxx",
@@ -127,7 +129,8 @@ public final class DeviceIdentityHook {
             "samsung/dm1qxxx/dm1q:14/UP1A.231005.007/S911BXXU7CYA4:user/release-keys",
             "UP1A.231005.007", "UP1A.231005.007.S911BXXU7CYA4", "S911BXXU7CYA4",
             "14", "2025-01-01", "21DK5518", "dpi", "88:79:7E", "Galaxy S23", "R5CW",
-            "Mozilla/5.0 (Linux; Android 14; SM-S911B Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/132.0.6834.163 Mobile Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 14; SM-S911B Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/132.0.6834.163 Mobile Safari/537.36",
+            "Qualcomm", "Adreno (TM) 740", "OpenGL ES 3.2 V@0702.0", "8", "8"
         ),
         new DevicePreset(
             "samsung", "samsung", "SM-A556B", "a55x", "a55xnsxx",
@@ -135,7 +138,8 @@ public final class DeviceIdentityHook {
             "samsung/a55xnsxx/a55x:14/UP1A.231005.007/A556BXXU6AYA5:user/release-keys",
             "UP1A.231005.007", "UP1A.231005.007.A556BXXU6AYA5", "A556BXXU6AYA5",
             "14", "2025-01-01", "SWDJ2109", "dpi", "D0:17:6A", "Galaxy A55 5G", "R58X",
-            "Mozilla/5.0 (Linux; Android 14; SM-A556B Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/132.0.6834.163 Mobile Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 14; SM-A556B Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/132.0.6834.163 Mobile Safari/537.36",
+            "Samsung Electronics Co., Ltd.", "Samsung Xclipse 530", "OpenGL ES 3.2 v1.r44p0", "8", "8"
         ),
         new DevicePreset(
             "samsung", "samsung", "SM-A546B", "a54x", "a54xnsxx",
@@ -143,7 +147,8 @@ public final class DeviceIdentityHook {
             "samsung/a54xnsxx/a54x:14/UP1A.231005.007/A546BXXUBCYA1:user/release-keys",
             "UP1A.231005.007", "UP1A.231005.007.A546BXXUBCYA1", "A546BXXUBCYA1",
             "14", "2025-01-01", "21DK3201", "dpi", "E4:58:E7", "Galaxy A54 5G", "R58W",
-            "Mozilla/5.0 (Linux; Android 14; SM-A546B Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.200 Mobile Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 14; SM-A546B Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.200 Mobile Safari/537.36",
+            "ARM", "Mali-G68 MP5", "OpenGL ES 3.2 v1.r43p0", "8", "8"
         ),
         new DevicePreset(
             "samsung", "samsung", "SM-A356B", "a35x", "a35xnsxx",
@@ -151,7 +156,8 @@ public final class DeviceIdentityHook {
             "samsung/a35xnsxx/a35x:14/UP1A.231005.007/A356BXXU4AYA2:user/release-keys",
             "UP1A.231005.007", "UP1A.231005.007.A356BXXU4AYA2", "A356BXXU4AYA2",
             "14", "2025-01-01", "SWDI8810", "dpi", "94:65:2D", "Galaxy A35 5G", "R58X",
-            "Mozilla/5.0 (Linux; Android 14; SM-A356B Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.200 Mobile Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 14; SM-A356B Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.200 Mobile Safari/537.36",
+            "ARM", "Mali-G68 MP5", "OpenGL ES 3.2 v1.r43p0", "8", "6"
         ),
         new DevicePreset(
             "google", "Google", "Pixel 9", "tokay", "tokay",
@@ -159,7 +165,8 @@ public final class DeviceIdentityHook {
             "google/tokay/tokay:15/AP4A.250205.002/12854210:user/release-keys",
             "AP4A.250205.002", "AP4A.250205.002", "12854210",
             "15", "2025-02-05", "abfarm-01420", "android-build", "F4:F5:D8", "Pixel 9", "4812",
-            "Mozilla/5.0 (Linux; Android 15; Pixel 9 Build/AP4A.250205.002; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/133.0.6943.89 Mobile Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 15; Pixel 9 Build/AP4A.250205.002; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/133.0.6943.89 Mobile Safari/537.36",
+            "ARM", "Mali-G715", "OpenGL ES 3.2 v1.r48p0", "8", "12"
         ),
         new DevicePreset(
             "google", "Google", "Pixel 8", "shiba", "shiba",
@@ -167,7 +174,8 @@ public final class DeviceIdentityHook {
             "google/shiba/shiba:15/AP4A.250205.002/12854210:user/release-keys",
             "AP4A.250205.002", "AP4A.250205.002", "12854210",
             "15", "2025-02-05", "abfarm-02311", "android-build", "D8:6C:63", "Pixel 8", "3914",
-            "Mozilla/5.0 (Linux; Android 15; Pixel 8 Build/AP4A.250205.002; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/133.0.6943.89 Mobile Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 15; Pixel 8 Build/AP4A.250205.002; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/133.0.6943.89 Mobile Safari/537.36",
+            "ARM", "Mali-G715", "OpenGL ES 3.2 v1.r47p0", "9", "8"
         ),
         new DevicePreset(
             "google", "Google", "Pixel 8a", "akita", "akita",
@@ -175,7 +183,8 @@ public final class DeviceIdentityHook {
             "google/akita/akita:15/AP4A.250205.002/12854210:user/release-keys",
             "AP4A.250205.002", "AP4A.250205.002", "12854210",
             "15", "2025-02-05", "abfarm-01904", "android-build", "3C:5A:B4", "Pixel 8a", "4210",
-            "Mozilla/5.0 (Linux; Android 15; Pixel 8a Build/AP4A.250205.002; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/133.0.6943.89 Mobile Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 15; Pixel 8a Build/AP4A.250205.002; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/133.0.6943.89 Mobile Safari/537.36",
+            "ARM", "Mali-G715", "OpenGL ES 3.2 v1.r47p0", "9", "8"
         ),
         new DevicePreset(
             "google", "Google", "Pixel 7 Pro", "cheetah", "cheetah",
@@ -183,7 +192,8 @@ public final class DeviceIdentityHook {
             "google/cheetah/cheetah:15/AP4A.250205.002/12854210:user/release-keys",
             "AP4A.250205.002", "AP4A.250205.002", "12854210",
             "15", "2025-02-05", "abfarm-00812", "android-build", "54:60:09", "Pixel 7 Pro", "2B14",
-            "Mozilla/5.0 (Linux; Android 15; Pixel 7 Pro Build/AP4A.250205.002; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/133.0.6943.89 Mobile Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 15; Pixel 7 Pro Build/AP4A.250205.002; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/133.0.6943.89 Mobile Safari/537.36",
+            "ARM", "Mali-G710 MP7", "OpenGL ES 3.2 v1.r44p0", "8", "12"
         ),
         new DevicePreset(
             "Xiaomi", "Xiaomi", "23116PN5BC", "houji", "houji_global",
@@ -191,7 +201,8 @@ public final class DeviceIdentityHook {
             "Xiaomi/houji_global/houji:15/AQ3A.240812.002/OS2.0.6.0.VNCMIXM:user/release-keys",
             "AQ3A.240812.002", "AQ3A.240812.002", "OS2.0.6.0.VNCMIXM",
             "15", "2025-01-01", "pangu-build-component-system-21104", "builder", "64:CC:2E", "Xiaomi 14", "XM14",
-            "Mozilla/5.0 (Linux; Android 15; 23116PN5BC Build/AQ3A.240812.002; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/132.0.6834.163 Mobile Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 15; 23116PN5BC Build/AQ3A.240812.002; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/132.0.6834.163 Mobile Safari/537.36",
+            "Qualcomm", "Adreno (TM) 750", "OpenGL ES 3.2 V@0762.12", "8", "12"
         ),
         new DevicePreset(
             "Xiaomi", "Xiaomi", "2306EPN60G", "aristotle", "aristotle_global",
@@ -199,7 +210,8 @@ public final class DeviceIdentityHook {
             "Xiaomi/aristotle_global/aristotle:14/UP1A.231005.007/OS1.0.14.0.UMFMIXM:user/release-keys",
             "UP1A.231005.007", "UP1A.231005.007", "OS1.0.14.0.UMFMIXM",
             "14", "2024-12-01", "pangu-build-component-system-18322", "builder", "50:64:2B", "Xiaomi 13T", "XM13",
-            "Mozilla/5.0 (Linux; Android 14; 2306EPN60G Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.200 Mobile Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 14; 2306EPN60G Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.200 Mobile Safari/537.36",
+            "ARM", "Mali-G610 MC6", "OpenGL ES 3.2 v1.r43p0", "8", "8"
         ),
         new DevicePreset(
             "Redmi", "Xiaomi", "2312DRA50G", "garnet", "garnet_global",
@@ -207,7 +219,8 @@ public final class DeviceIdentityHook {
             "Redmi/garnet_global/garnet:14/UKQ1.231003.002/OS1.0.17.0.UNRMIXM:user/release-keys",
             "UKQ1.231003.002", "UKQ1.231003.002", "OS1.0.17.0.UNRMIXM",
             "14", "2024-12-01", "pangu-build-component-system-19044", "builder", "7C:1D:D9", "Redmi Note 13 Pro 5G", "RD13",
-            "Mozilla/5.0 (Linux; Android 14; 2312DRA50G Build/UKQ1.231003.002; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.200 Mobile Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 14; 2312DRA50G Build/UKQ1.231003.002; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.200 Mobile Safari/537.36",
+            "Qualcomm", "Adreno (TM) 710", "OpenGL ES 3.2 V@0676.0", "8", "8"
         ),
         new DevicePreset(
             "POCO", "Xiaomi", "24069PC21G", "peridot", "peridot_global",
@@ -215,7 +228,8 @@ public final class DeviceIdentityHook {
             "POCO/peridot_global/peridot:14/UKQ1.240116.001/OS1.0.9.0.UNPMIXM:user/release-keys",
             "UKQ1.240116.001", "UKQ1.240116.001", "OS1.0.9.0.UNPMIXM",
             "14", "2025-01-01", "pangu-build-component-system-20411", "builder", "A4:77:33", "POCO F6", "PC24",
-            "Mozilla/5.0 (Linux; Android 14; 24069PC21G Build/UKQ1.240116.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/132.0.6834.163 Mobile Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 14; 24069PC21G Build/UKQ1.240116.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/132.0.6834.163 Mobile Safari/537.36",
+            "Qualcomm", "Adreno (TM) 735", "OpenGL ES 3.2 V@0744.0", "8", "12"
         ),
         new DevicePreset(
             "OnePlus", "OnePlus", "CPH2581", "OP5929L1", "CPH2581EEA",
@@ -223,7 +237,8 @@ public final class DeviceIdentityHook {
             "OnePlus/CPH2581EEA/OP5929L1:15/AP3A.240617.008/U.1bf50f1-1-2:user/release-keys",
             "AP3A.240617.008", "CPH2581_15.0.0.501(EX01)", "U.1bf50f1-1-2",
             "15", "2025-01-05", "dg02-pool02-kvm88", "jenkins", "94:65:2D", "OnePlus 12", "OP12",
-            "Mozilla/5.0 (Linux; Android 15; CPH2581 Build/AP3A.240617.008; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/133.0.6943.89 Mobile Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 15; CPH2581 Build/AP3A.240617.008; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/133.0.6943.89 Mobile Safari/537.36",
+            "Qualcomm", "Adreno (TM) 750", "OpenGL ES 3.2 V@0762.12", "8", "16"
         ),
         new DevicePreset(
             "OnePlus", "OnePlus", "CPH2663", "OP5D2BL1", "CPH2663EEA",
@@ -231,7 +246,8 @@ public final class DeviceIdentityHook {
             "OnePlus/CPH2663EEA/OP5D2BL1:14/UKQ1.230924.001/U.19201a-1:user/release-keys",
             "UKQ1.230924.001", "CPH2663_14.1.0.402(EX01)", "U.19201a-1",
             "14", "2024-12-05", "dg02-pool04-kvm12", "jenkins", "C0:EE:FB", "OnePlus Nord 4", "OPN4",
-            "Mozilla/5.0 (Linux; Android 14; CPH2663 Build/UKQ1.230924.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.200 Mobile Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 14; CPH2663 Build/UKQ1.230924.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.200 Mobile Safari/537.36",
+            "Qualcomm", "Adreno (TM) 732", "OpenGL ES 3.2 V@0744.0", "8", "12"
         ),
         new DevicePreset(
             "OPPO", "OPPO", "CPH2599", "OP5AF5L1", "CPH2599",
@@ -239,7 +255,8 @@ public final class DeviceIdentityHook {
             "OPPO/CPH2599/OP5AF5L1:14/UP1A.231005.007/T.182c4e1-1:user/release-keys",
             "UP1A.231005.007", "CPH2599_14.0.0.802(EX01)", "T.182c4e1-1",
             "14", "2024-12-05", "dg02-pool01-kvm45", "jenkins", "2C:5B:B8", "OPPO Reno11 5G", "OPR1",
-            "Mozilla/5.0 (Linux; Android 14; CPH2599 Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.200 Mobile Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 14; CPH2599 Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.200 Mobile Safari/537.36",
+            "ARM", "Mali-G68 MC4", "OpenGL ES 3.2 v1.r43p0", "8", "8"
         ),
         new DevicePreset(
             "realme", "realme", "RMX3851", "RE5C96L1", "RMX3851",
@@ -247,7 +264,8 @@ public final class DeviceIdentityHook {
             "realme/RMX3851/RE5C96L1:14/UKQ1.230924.001/T.R4T2.1b8c2a-1:user/release-keys",
             "UKQ1.230924.001", "RMX3851_14.1.0.120(EX01)", "T.R4T2.1b8c2a-1",
             "14", "2024-12-05", "dg02-pool03-kvm19", "jenkins", "58:CB:52", "realme GT 6", "RMX3",
-            "Mozilla/5.0 (Linux; Android 14; RMX3851 Build/UKQ1.230924.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/132.0.6834.163 Mobile Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 14; RMX3851 Build/UKQ1.230924.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/132.0.6834.163 Mobile Safari/537.36",
+            "Qualcomm", "Adreno (TM) 735", "OpenGL ES 3.2 V@0744.0", "8", "12"
         ),
         new DevicePreset(
             "vivo", "vivo", "V2318", "PD2323F_EX", "PD2323F_EX",
@@ -255,7 +273,8 @@ public final class DeviceIdentityHook {
             "vivo/PD2323F_EX/PD2323F_EX:14/UP1A.231005.007/compiler12041521:user/release-keys",
             "UP1A.231005.007", "UP1A.231005.007 release-keys", "compiler12041521",
             "14", "2024-12-01", "build-server-18", "compiler", "8C:B8:4A", "vivo V30", "VV23",
-            "Mozilla/5.0 (Linux; Android 14; V2318 Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.200 Mobile Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 14; V2318 Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.200 Mobile Safari/537.36",
+            "Qualcomm", "Adreno (TM) 720", "OpenGL ES 3.2 V@0702.0", "8", "12"
         ),
         new DevicePreset(
             "Nothing", "Nothing", "A065", "Pong", "Pong",
@@ -263,7 +282,8 @@ public final class DeviceIdentityHook {
             "Nothing/Pong/Pong:15/AP3A.240905.015.A2/2501151822:user/release-keys",
             "AP3A.240905.015.A2", "Pong-V3.0-250115-1822", "2501151822",
             "15", "2025-01-01", "build-eu-04", "nothing", "24:41:8C", "Phone (2)", "NT24",
-            "Mozilla/5.0 (Linux; Android 15; A065 Build/AP3A.240905.015.A2; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/133.0.6943.89 Mobile Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 15; A065 Build/AP3A.240905.015.A2; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/133.0.6943.89 Mobile Safari/537.36",
+            "Qualcomm", "Adreno (TM) 730", "OpenGL ES 3.2 V@0676.0", "8", "12"
         )
     };
 
@@ -281,8 +301,13 @@ public final class DeviceIdentityHook {
             File f = new File(filesDir, PROFILE_FILE);
             VirtualDeviceProfile loaded = readProfile(f);
             if (loaded == null || loaded.model == null || loaded.model.isEmpty()
-                    || loaded.fingerprint == null || loaded.fingerprint.isEmpty()) {
+                    || loaded.fingerprint == null || loaded.fingerprint.isEmpty()
+                    || loaded.glRenderer == null || loaded.glRenderer.isEmpty()) {
+                String oldProxyHost = loaded != null ? loaded.proxyHost : "";
+                String oldProxyPort = loaded != null ? loaded.proxyPort : "";
                 loaded = generateProfile(clonePkg);
+                loaded.proxyHost = oldProxyHost;
+                loaded.proxyPort = oldProxyPort;
                 writeProfile(f, loaded);
                 Log.i(TAG, "VirtualDeviceProfile generated (" + loaded.model + ") for "
                         + clonePkg + " -> " + f.getAbsolutePath());
@@ -294,16 +319,33 @@ public final class DeviceIdentityHook {
             Log.e(TAG, "DeviceIdentityHook init failed; identity spoofing inactive", t);
         }
 
-        // Patch static Build / Build.VERSION fields regardless of LSPlant availability.
         if (sProfile != null) {
+            applyProxyProperties(sProfile);
             patchBuildFields(sProfile);
         }
 
         installLsplantHooks();
     }
 
+    private static void applyProxyProperties(VirtualDeviceProfile p) {
+        if (p.proxyHost != null && !p.proxyHost.isEmpty()
+                && p.proxyPort != null && !p.proxyPort.isEmpty()) {
+            try {
+                System.setProperty("http.proxyHost", p.proxyHost);
+                System.setProperty("http.proxyPort", p.proxyPort);
+                System.setProperty("https.proxyHost", p.proxyHost);
+                System.setProperty("https.proxyPort", p.proxyPort);
+                System.setProperty("socksProxyHost", p.proxyHost);
+                System.setProperty("socksProxyPort", p.proxyPort);
+                Log.i(TAG, "Per-clone proxy applied: " + p.proxyHost + ":" + p.proxyPort);
+            } catch (Throwable t) {
+                Log.w(TAG, "Failed to apply proxy properties", t);
+            }
+        }
+    }
+
     // ---------------------------------------------------------------------------------------------
-    // Public accessors (usable by engine/overlay consumers even without LSPlant)
+    // Public accessors
     // ---------------------------------------------------------------------------------------------
     public static String getAndroidId() {
         VirtualDeviceProfile p = sProfile;
@@ -353,7 +395,7 @@ public final class DeviceIdentityHook {
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Profile generation (SecureRandom seed + HMAC-SHA256 seeded by clone_pkg)
+    // Profile generation
     // ---------------------------------------------------------------------------------------------
     private static VirtualDeviceProfile generateProfile(String clonePkg) {
         VirtualDeviceProfile p = new VirtualDeviceProfile();
@@ -385,6 +427,13 @@ public final class DeviceIdentityHook {
         p.host = dp.host;
         p.user = dp.user;
         p.userAgent = dp.userAgent;
+        p.glVendor = dp.glVendor;
+        p.glRenderer = dp.glRenderer;
+        p.glVersion = dp.glVersion;
+        p.cpuCores = dp.cpuCores;
+        p.ramGb = dp.ramGb;
+        p.proxyHost = "";
+        p.proxyPort = "";
 
         byte[] aid = hmac(seed, pkg + ":android_id");
         p.androidId = toHex(aid, 16);
@@ -407,7 +456,6 @@ public final class DeviceIdentityHook {
     private static final String HEX = "0123456789abcdef";
     private static final String ALNUM = "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
-    /** HMAC-SHA256 keyed by the per-clone SecureRandom seed; the clone package binds the data side. */
     private static byte[] hmac(byte[] seed, String data) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
@@ -420,7 +468,6 @@ public final class DeviceIdentityHook {
         }
     }
 
-    /** Concatenated HMAC blocks to reach n deterministic bytes. */
     private static byte[] hmacChain(byte[] seed, String clonePkg, String purpose, int n) {
         byte[] out = new byte[n];
         int filled = 0;
@@ -434,7 +481,6 @@ public final class DeviceIdentityHook {
         return out;
     }
 
-    /** First {@code maxHexChars} hex characters of the input bytes. */
     private static String toHex(byte[] bytes, int maxHexChars) {
         StringBuilder sb = new StringBuilder();
         for (byte b : bytes) {
@@ -456,7 +502,6 @@ public final class DeviceIdentityHook {
         return sb.toString();
     }
 
-    /** UUID name-style from 16 bytes (version 4, IETF variant). */
     private static UUID uuidFrom(byte[] bytes) {
         if (bytes.length < 16) {
             byte[] grown = new byte[16];
@@ -478,7 +523,6 @@ public final class DeviceIdentityHook {
         return new UUID(msb, lsb);
     }
 
-    /** 15-digit "35"-prefixed, Luhn-valid IMEI. */
     private static String buildImei(byte[] stream) {
         StringBuilder sb = new StringBuilder("35");
         int idx = 0;
@@ -490,7 +534,6 @@ public final class DeviceIdentityHook {
         return sb.toString();
     }
 
-    /** 19-digit "89"-prefixed ICCID. */
     private static String buildIccid(byte[] stream) {
         StringBuilder sb = new StringBuilder("89");
         int idx = 0;
@@ -501,7 +544,6 @@ public final class DeviceIdentityHook {
         return sb.toString();
     }
 
-    /** Realistic vendor OUI + 3 random bytes MAC. */
     private static String buildMacWithOui(String oui, byte[] stream) {
         StringBuilder sb = new StringBuilder(oui);
         for (int i = 0; i < 3; i++) {
@@ -512,7 +554,6 @@ public final class DeviceIdentityHook {
         return sb.toString().toLowerCase();
     }
 
-    /** Luhn check digit for a numeric string whose rightmost digit would be doubled. */
     private static int luhnCheckDigit(String base) {
         int sum = 0;
         boolean doubleIt = true;
@@ -531,7 +572,7 @@ public final class DeviceIdentityHook {
     }
 
     // ---------------------------------------------------------------------------------------------
-    // (De)serialization — hand-rolled JSON, org.json-free for payload-dex binaries parity
+    // (De)serialization
     // ---------------------------------------------------------------------------------------------
     private static final class VirtualDeviceProfile {
         String androidId;
@@ -543,7 +584,6 @@ public final class DeviceIdentityHook {
         String bluetoothName;
         String serialNumber;
         String deviceSeedB64;
-        // Hardware & OS profile
         String brand;
         String manufacturer;
         String model;
@@ -563,6 +603,13 @@ public final class DeviceIdentityHook {
         String host;
         String user;
         String userAgent;
+        String glVendor;
+        String glRenderer;
+        String glVersion;
+        String cpuCores;
+        String ramGb;
+        String proxyHost;
+        String proxyPort;
     }
 
     private static String toJson(VirtualDeviceProfile p) {
@@ -595,6 +642,13 @@ public final class DeviceIdentityHook {
                 .append(",\"host\":\"").append(quote(p.host)).append('"')
                 .append(",\"user\":\"").append(quote(p.user)).append('"')
                 .append(",\"user_agent\":\"").append(quote(p.userAgent)).append('"')
+                .append(",\"gl_vendor\":\"").append(quote(p.glVendor)).append('"')
+                .append(",\"gl_renderer\":\"").append(quote(p.glRenderer)).append('"')
+                .append(",\"gl_version\":\"").append(quote(p.glVersion)).append('"')
+                .append(",\"cpu_cores\":\"").append(quote(p.cpuCores)).append('"')
+                .append(",\"ram_gb\":\"").append(quote(p.ramGb)).append('"')
+                .append(",\"proxy_host\":\"").append(quote(p.proxyHost)).append('"')
+                .append(",\"proxy_port\":\"").append(quote(p.proxyPort)).append('"')
                 .append('}').toString();
     }
 
@@ -665,6 +719,13 @@ public final class DeviceIdentityHook {
         p.host = extract(json, "host");
         p.user = extract(json, "user");
         p.userAgent = extract(json, "user_agent");
+        p.glVendor = extract(json, "gl_vendor");
+        p.glRenderer = extract(json, "gl_renderer");
+        p.glVersion = extract(json, "gl_version");
+        p.cpuCores = extract(json, "cpu_cores");
+        p.ramGb = extract(json, "ram_gb");
+        p.proxyHost = extract(json, "proxy_host");
+        p.proxyPort = extract(json, "proxy_port");
         if (p.androidId == null || p.widevineIdB64 == null) {
             return null;
         }
@@ -809,7 +870,7 @@ public final class DeviceIdentityHook {
     }
 
     // ---------------------------------------------------------------------------------------------
-    // LSPlant hooks (each target individually guarded)
+    // LSPlant hooks
     // ---------------------------------------------------------------------------------------------
     private static void installLsplantHooks() {
         VirtualDeviceProfile p = sProfile;
@@ -824,7 +885,7 @@ public final class DeviceIdentityHook {
 
         int installedCount = 0;
 
-        // 1. Settings$NameValueCache.getStringForUser — android_id / bluetooth_name / device_name
+        // 1. Settings$NameValueCache.getStringForUser
         try {
             Class<?> nameValueCache = Class.forName("android.provider.Settings$NameValueCache");
             for (Method m : nameValueCache.getDeclaredMethods()) {
@@ -850,15 +911,13 @@ public final class DeviceIdentityHook {
             Log.w(TAG, "identity hook Settings$NameValueCache failed (skipped)", t);
         }
 
-        // 1b. Settings$Secure.getString / getStringForUser — direct fallback
+        // 1b. Settings$Secure.getString / getStringForUser
         try {
             Class<?> secureCls = Class.forName("android.provider.Settings$Secure");
             for (Method m : secureCls.getDeclaredMethods()) {
                 String mn = m.getName();
-                if (!"getString".equals(mn) && !"getStringForUser".equals(mn)) {
-                    continue;
-                }
-                if (m.getReturnType() != String.class) {
+                if ((!"getString".equals(mn) && !"getStringForUser".equals(mn))
+                        || m.getReturnType() != String.class) {
                     continue;
                 }
                 HookerHandler sec = (hooker, args) -> {
@@ -893,8 +952,7 @@ public final class DeviceIdentityHook {
                         || (pt.length == 2 && pt[0] == String.class && pt[1] == String.class)) {
                     HookerHandler sp = (hooker, args) -> {
                         if (args != null && args.length >= 1 && args[0] instanceof String) {
-                            String key = (String) args[0];
-                            String mapped = propMap.get(key);
+                            String mapped = propMap.get((String) args[0]);
                             if (mapped != null) {
                                 return mapped;
                             }
@@ -913,7 +971,7 @@ public final class DeviceIdentityHook {
         // 3. TelephonyManager identity getters
         installedCount += installTelephonyIdentityHooks(p);
 
-        // 4. MediaDrm.getPropertyByteArray — Widevine deviceUniqueId
+        // 4. MediaDrm.getPropertyByteArray
         try {
             for (Method m : android.media.MediaDrm.class.getDeclaredMethods()) {
                 if (!"getPropertyByteArray".equals(m.getName())) {
@@ -938,7 +996,7 @@ public final class DeviceIdentityHook {
             Log.w(TAG, "identity hook MediaDrm failed (skipped)", t);
         }
 
-        // 5. NetworkInterface.getHardwareAddress — MAC bytes from profile
+        // 5. NetworkInterface.getHardwareAddress
         try {
             Method m = java.net.NetworkInterface.class.getDeclaredMethod("getHardwareAddress");
             HookerHandler macBytes = (hooker, args) -> macFromProfile();
@@ -949,7 +1007,7 @@ public final class DeviceIdentityHook {
             Log.w(TAG, "identity hook NetworkInterface failed (skipped)", t);
         }
 
-        // 6. WifiInfo.getMacAddress — MAC string from profile
+        // 6. WifiInfo.getMacAddress
         try {
             Method m = android.net.wifi.WifiInfo.class.getDeclaredMethod("getMacAddress");
             HookerHandler macStr = (hooker, args) -> p.macAddress;
@@ -1008,7 +1066,7 @@ public final class DeviceIdentityHook {
             Log.w(TAG, "identity hook Build.getSerial failed (skipped)", t);
         }
 
-        // 10. WebSettings.getDefaultUserAgent(Context) & System.getProperty("http.agent")
+        // 10. WebSettings.getDefaultUserAgent / getUserAgentString & System.getProperty("http.agent")
         try {
             Class<?> ws = Class.forName("android.webkit.WebSettings");
             Method m = ws.getDeclaredMethod("getDefaultUserAgent", Context.class);
@@ -1018,6 +1076,22 @@ public final class DeviceIdentityHook {
             }
         } catch (Throwable t) {
             Log.w(TAG, "identity hook WebSettings.getDefaultUserAgent failed (skipped)", t);
+        }
+
+        try {
+            Class<?> ws = Class.forName("android.webkit.WebSettings");
+            for (Method m : ws.getDeclaredMethods()) {
+                if ("getUserAgentString".equals(m.getName())
+                        && m.getReturnType() == String.class
+                        && m.getParameterCount() == 0) {
+                    HookerHandler uas = (hooker, args) -> p.userAgent;
+                    if (Hooker.hook(m, uas) != null) {
+                        installedCount++;
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "identity hook WebSettings.getUserAgentString failed (skipped)", t);
         }
 
         try {
@@ -1038,11 +1112,98 @@ public final class DeviceIdentityHook {
             Log.w(TAG, "identity hook System.getProperty failed (skipped)", t);
         }
 
+        // 11. GPU GLES10 / GLES20 / GLES30 / GLES31 / GLES32 glGetString(int)
+        final String[] glesClasses = {
+            "android.opengl.GLES10",
+            "android.opengl.GLES20",
+            "android.opengl.GLES30",
+            "android.opengl.GLES31",
+            "android.opengl.GLES32"
+        };
+        for (String clsName : glesClasses) {
+            try {
+                Class<?> glCls = Class.forName(clsName);
+                Method m = glCls.getDeclaredMethod("glGetString", int.class);
+                HookerHandler glHandler = (hooker, args) -> {
+                    if (args != null && args.length >= 1 && args[0] instanceof Integer) {
+                        int pname = (Integer) args[0];
+                        if (pname == 0x1F00 && p.glVendor != null) {
+                            return p.glVendor;
+                        }
+                        if (pname == 0x1F01 && p.glRenderer != null) {
+                            return p.glRenderer;
+                        }
+                        if (pname == 0x1F02 && p.glVersion != null) {
+                            return p.glVersion;
+                        }
+                    }
+                    return hooker.invokeBackup(args);
+                };
+                if (Hooker.hook(m, glHandler) != null) {
+                    installedCount++;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
+        // 12. CPU cores: Runtime.availableProcessors()
+        try {
+            int parsedCores = 8;
+            try {
+                if (p.cpuCores != null && !p.cpuCores.isEmpty()) {
+                    parsedCores = Integer.parseInt(p.cpuCores);
+                }
+            } catch (Throwable ignored) {
+            }
+            final int fakeCores = parsedCores;
+            Method m = Runtime.class.getDeclaredMethod("availableProcessors");
+            HookerHandler cpuHandler = (hooker, args) -> fakeCores;
+            if (Hooker.hook(m, cpuHandler) != null) {
+                installedCount++;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "identity hook Runtime.availableProcessors failed (skipped)", t);
+        }
+
+        // 13. RAM: ActivityManager.getMemoryInfo(ActivityManager.MemoryInfo)
+        try {
+            long parsedGb = 8L;
+            try {
+                if (p.ramGb != null && !p.ramGb.isEmpty()) {
+                    parsedGb = Long.parseLong(p.ramGb);
+                }
+            } catch (Throwable ignored) {
+            }
+            final long fakeTotalMem = parsedGb * 1024L * 1024L * 1024L;
+            final long fakeAvailMem = (long) (fakeTotalMem * 0.58);
+            Method m = ActivityManager.class.getDeclaredMethod(
+                    "getMemoryInfo", ActivityManager.MemoryInfo.class);
+            HookerHandler ramHandler = (hooker, args) -> {
+                Object ret = hooker.invokeBackup(args);
+                if (args != null && args.length >= 2 && args[1] instanceof ActivityManager.MemoryInfo) {
+                    ActivityManager.MemoryInfo info = (ActivityManager.MemoryInfo) args[1];
+                    info.totalMem = fakeTotalMem;
+                    info.availMem = fakeAvailMem;
+                } else if (args != null && args.length >= 1 && args[0] instanceof ActivityManager.MemoryInfo) {
+                    ActivityManager.MemoryInfo info = (ActivityManager.MemoryInfo) args[0];
+                    info.totalMem = fakeTotalMem;
+                    info.availMem = fakeAvailMem;
+                }
+                return ret;
+            };
+            if (Hooker.hook(m, ramHandler) != null) {
+                installedCount++;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "identity hook ActivityManager.getMemoryInfo failed (skipped)", t);
+        }
+
         Log.i(TAG, "DeviceIdentityHook active: model=" + p.model
-                + " android_id=" + p.androidId + " hooks=" + installedCount);
+                + " gpu=" + p.glRenderer
+                + " android_id=" + p.androidId
+                + " hooks=" + installedCount);
     }
 
-    /** TelephonyManager facade getters getImei/getDeviceId/getSubscriberId/getSimSerialNumber. */
     private static int installTelephonyIdentityHooks(VirtualDeviceProfile p) {
         final String[] names = {"getImei", "getDeviceId", "getSubscriberId", "getSimSerialNumber"};
         int count = 0;
@@ -1059,17 +1220,8 @@ public final class DeviceIdentityHook {
                 if (!matched || m.getReturnType() != String.class) {
                     continue;
                 }
-                final boolean spatial = "getSubscriberId".equals(name);
                 final boolean simSerial = "getSimSerialNumber".equals(name);
-                HookerHandler tel = (hooker, args) -> {
-                    if (simSerial) {
-                        return p.iccid;
-                    }
-                    if (spatial) {
-                        return p.imei;
-                    }
-                    return p.imei;
-                };
+                HookerHandler tel = (hooker, args) -> simSerial ? p.iccid : p.imei;
                 if (Hooker.hook(m, tel) != null) {
                     count++;
                 }
@@ -1080,7 +1232,6 @@ public final class DeviceIdentityHook {
         return count;
     }
 
-    /** Parses the profile MAC into its 6 bytes, or null when unavailable. */
     private static byte[] macFromProfile() {
         VirtualDeviceProfile p = sProfile;
         if (p == null || p.macAddress == null) {

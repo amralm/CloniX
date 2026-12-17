@@ -25,7 +25,8 @@ class CloneAdapter(
     private val onOpenClick: (CloneHistoryStore.CloneEntry) -> Unit,
     private val onInstallClick: (CloneHistoryStore.CloneEntry) -> Unit,
     private val onUninstallClick: (CloneHistoryStore.CloneEntry) -> Unit,
-    private val onSelectionChanged: (selectedCount: Int) -> Unit
+    private val onSelectionChanged: (selectedCount: Int) -> Unit,
+    private val onCardClick: ((CloneHistoryStore.CloneEntry) -> Unit)? = null
 ) : ListAdapter<CloneItem, CloneAdapter.CloneViewHolder>(Diff) {
 
     val selectedClonePackages = LinkedHashSet<String>()
@@ -91,7 +92,7 @@ class CloneAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): CloneViewHolder {
         val view = LayoutInflater.from(parent.context).inflate(R.layout.item_clone, parent, false)
-        return CloneViewHolder(view, onOpenClick, onInstallClick, onUninstallClick)
+        return CloneViewHolder(view, onOpenClick, onInstallClick, onUninstallClick, onCardClick)
     }
 
     override fun onBindViewHolder(holder: CloneViewHolder, position: Int) {
@@ -113,7 +114,8 @@ class CloneAdapter(
         itemView: View,
         private val onOpenClick: (CloneHistoryStore.CloneEntry) -> Unit,
         private val onInstallClick: (CloneHistoryStore.CloneEntry) -> Unit,
-        private val onUninstallClick: (CloneHistoryStore.CloneEntry) -> Unit
+        private val onUninstallClick: (CloneHistoryStore.CloneEntry) -> Unit,
+        private val onCardClick: ((CloneHistoryStore.CloneEntry) -> Unit)?
     ) : RecyclerView.ViewHolder(itemView) {
         private val cardView: MaterialCardView = itemView.findViewById(R.id.card_clone_item)
         private val checkBox: MaterialCheckBox = itemView.findViewById(R.id.cb_clone_select)
@@ -189,6 +191,8 @@ class CloneAdapter(
             itemView.setOnClickListener {
                 if (isSelectionMode) {
                     onToggleSelection(entry.clonePackage)
+                } else if (isInstalled) {
+                    onCardClick?.invoke(entry)
                 }
             }
 

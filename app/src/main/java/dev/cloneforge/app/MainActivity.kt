@@ -364,7 +364,8 @@ class MainActivity : AppCompatActivity() {
             onOpenClick = ::openClone,
             onInstallClick = ::installCloneApk,
             onUninstallClick = ::confirmUninstall,
-            onSelectionChanged = ::onClonesSelectionChanged
+            onSelectionChanged = ::onClonesSelectionChanged,
+            onCardClick = ::showCloneControlCenter
         )
         cloneRecycler.layoutManager = LinearLayoutManager(this)
         cloneRecycler.adapter = cloneAdapter
@@ -820,6 +821,153 @@ class MainActivity : AppCompatActivity() {
         } else {
             Toast.makeText(this, R.string.toast_clone_not_installed, Toast.LENGTH_SHORT).show()
             renderClones()
+        }
+    }
+
+    private fun showCloneControlCenter(entry: CloneHistoryStore.CloneEntry) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val frozen = RootHelper.isCloneFrozen(entry.clonePackage)
+            withContext(Dispatchers.Main) {
+                val options = arrayOf(
+                    "Open Clone",
+                    "Inspect Device Identity",
+                    "New Identity (Rotate & Reset)",
+                    if (frozen) "Unfreeze Clone" else "Freeze Clone",
+                    "Set Per-Clone Proxy (host:port)",
+                    "Backup Clone Session",
+                    "Restore Clone Session"
+                )
+                MaterialAlertDialogBuilder(this@MainActivity)
+                    .setTitle("${entry.cloneLabel} (Root Control)")
+                    .setItems(options) { _, which ->
+                        when (which) {
+                            0 -> openClone(entry)
+                            1 -> inspectCloneIdentity(entry)
+                            2 -> rotateCloneIdentityUi(entry)
+                            3 -> toggleFreezeCloneUi(entry, !frozen)
+                            4 -> promptCloneProxyUi(entry)
+                            5 -> backupCloneUi(entry)
+                            6 -> restoreCloneUi(entry)
+                        }
+                    }
+                    .show()
+            }
+        }
+    }
+
+    private fun inspectCloneIdentity(entry: CloneHistoryStore.CloneEntry) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val raw = RootHelper.readCloneIdentity(entry.clonePackage)
+            val msg = if (raw == null) {
+                "No identity profile generated yet. Launch the clone once first."
+            } else {
+                runCatching {
+                    val j = org.json.JSONObject(raw)
+                    val proxyHost = j.optString("proxy_host")
+                    val proxyPort = j.optString("proxy_port")
+                    val proxyStr = if (proxyHost.isNotEmpty() && proxyPort.isNotEmpty()) "$proxyHost:$proxyPort" else "Direct (None)"
+                    buildString {
+                        appendLine("Device: ${j.optString("brand")} ${j.optString("model")} (${j.optString("device")})")
+                        appendLine("Android: ${j.optString("release")} | Patch: ${j.optString("security_patch")}")
+                        appendLine("SoC: ${j.optString("soc_model")} | Cores: ${j.optString("cpu_cores")} | RAM: ${j.optString("ram_gb")} GB")
+                        appendLine("GPU: ${j.optString("gl_renderer")}")
+                        appendLine("Android ID: ${j.optString("android_id")}")
+                        appendLine("Ad ID: ${j.optString("advertising_id")}")
+                        appendLine("IMEI: ${j.optString("imei")}")
+                        appendLine("MAC: ${j.optString("mac_address")}")
+                        appendLine("Serial: ${j.optString("serial_number")}")
+                        append("Proxy: $proxyStr")
+                    }
+                }.getOrElse { raw }
+            }
+            withContext(Dispatchers.Main) {
+                MaterialAlertDialogBuilder(this@MainActivity)
+                    .setTitle("${entry.cloneLabel} Identity")
+                    .setMessage(msg)
+                    .setPositiveButton("OK", null)
+                    .show()
+            }
+        }
+    }
+
+    private fun rotateCloneIdentityUi(entry: CloneHistoryStore.CloneEntry) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val ok = RootHelper.rotateCloneIdentity(entry.clonePackage)
+            withContext(Dispatchers.Main) {
+                Toast.makeText(
+                    this@MainActivity,
+                    if (ok) "New identity ready! Launching..." else "Root rotation failed",
+                    Toast.LENGTH_SHORT
+                ).show()
+                if (ok) openClone(entry)
+            }
+        }
+    }
+
+    private fun toggleFreezeCloneUi(entry: CloneHistoryStore.CloneEntry, freeze: Boolean) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val ok = RootHelper.setCloneFrozen(entry.clonePackage, freeze)
+            withContext(Dispatchers.Main) {
+                Toast.makeText(
+                    this@MainActivity,
+                    if (ok) (if (freeze) "Clone frozen" else "Clone unfrozen") else "Root action failed",
+                    Toast.LENGTH_SHORT
+                ).show()
+                renderClones()
+            }
+        }
+    }
+
+    private fun promptCloneProxyUi(entry: CloneHistoryStore.CloneEntry) {
+        val input = TextInputEditText(this).apply {
+            hint = "host:port (leave empty to clear)"
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Per-Clone Proxy (${entry.cloneLabel})")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                val text = input.text?.toString()?.trim().orEmpty()
+                val parts = if (text.isEmpty()) listOf("", "") else text.split(":", limit = 2)
+                val host = parts.getOrNull(0)?.trim().orEmpty()
+                val port = parts.getOrNull(1)?.trim().orEmpty()
+                lifecycleScope.launch(Dispatchers.IO) {
+                    val ok = RootHelper.setCloneProxy(entry.clonePackage, host, port)
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            if (ok) "Proxy updated & clone stopped" else "Failed to update proxy (launch clone once first)",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun backupCloneUi(entry: CloneHistoryStore.CloneEntry) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val out = RootHelper.backupCloneData(entry.clonePackage)
+            withContext(Dispatchers.Main) {
+                Toast.makeText(
+                    this@MainActivity,
+                    if (out != null) "Backed up to $out" else "Backup failed (root required)",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    private fun restoreCloneUi(entry: CloneHistoryStore.CloneEntry) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val ok = RootHelper.restoreCloneData(entry.clonePackage)
+            withContext(Dispatchers.Main) {
+                Toast.makeText(
+                    this@MainActivity,
+                    if (ok) "Session restored!" else "Restore failed (no backup found)",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
     }
 

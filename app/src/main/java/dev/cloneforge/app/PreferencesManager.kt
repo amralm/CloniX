@@ -41,6 +41,10 @@ class PreferencesManager(context: Context) {
         get() = prefs.getBoolean(KEY_ROOT_INSTALL, RootHelper.isRootAvailable())
         set(value) = prefs.edit().putBoolean(KEY_ROOT_INSTALL, value).apply()
 
+    var isCompactStorageEnabled: Boolean
+        get() = prefs.getBoolean(KEY_COMPACT_STORAGE, true)
+        set(value) = prefs.edit().putBoolean(KEY_COMPACT_STORAGE, value).apply()
+
     fun applyTheme() {
         AppCompatDelegate.setDefaultNightMode(themeMode)
     }
@@ -54,5 +58,6 @@ class PreferencesManager(context: Context) {
         private const val KEY_BADGE_ICONS = "pref_badge_icons"
         private const val KEY_SHIZUKU_INSTALL = "pref_shizuku_install"
         private const val KEY_ROOT_INSTALL = "pref_root_install"
+        private const val KEY_COMPACT_STORAGE = "pref_compact_storage"
     }
 }
