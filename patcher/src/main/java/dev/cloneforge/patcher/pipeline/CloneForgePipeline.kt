@@ -169,12 +169,14 @@ class CloneForgePipeline(
                     put(CfConstants.APK_ASSET_ORIGIN_APK, originApkBin)
                 }
             }
+            val stripX86 = nativeLibs.containsKey("arm64-v8a") || nativeLibs.containsKey("armeabi-v7a")
             PayloadInjector.inject(
                 targetApk = bundle.baseApk,
                 outApk = injectedBase,
                 payloadDex = payloadDex,
                 extraAssets = extraAssets,
-                nativeLibs = nativeLibs
+                nativeLibs = nativeLibs,
+                stripX86Abis = stripX86
             )
             val injectedSplits = bundle.splitApks.map { it } // splits zip-untouched
 
@@ -368,12 +370,20 @@ class CloneForgePipeline(
             }
         }
 
-        // Determine candidate ABIs to inject:
+        // Determine candidate ABIs to inject (prefer ARM64/ARM32 even on x86_64 emulators):
         val abisToInject = ArrayList<String>()
         if (targetAbis.isNotEmpty()) {
             for (abi in ABI_PREFERENCE) {
                 if (abi in targetAbis && abi in supported) {
                     abisToInject.add(abi)
+                }
+            }
+            if (abisToInject.isEmpty()) {
+                for (abi in ABI_PREFERENCE) {
+                    if (abi in targetAbis) {
+                        abisToInject.add(abi)
+                        break
+                    }
                 }
             }
             if (abisToInject.isEmpty()) {

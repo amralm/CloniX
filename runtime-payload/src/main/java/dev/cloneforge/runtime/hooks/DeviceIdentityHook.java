@@ -862,6 +862,15 @@ public final class DeviceIdentityHook {
         setStaticField(Build.class, "TYPE", "user");
         setStaticField(Build.class, "SOC_MODEL", p.socModel);
         setStaticField(Build.class, "SOC_MANUFACTURER", p.socManufacturer);
+        setStaticField(Build.class, "CPU_ABI", "arm64-v8a");
+        setStaticField(Build.class, "CPU_ABI2", "armeabi-v7a");
+        setStaticStringArrayField(Build.class, "SUPPORTED_ABIS", new String[]{"arm64-v8a", "armeabi-v7a", "armeabi"});
+        setStaticStringArrayField(Build.class, "SUPPORTED_64_BIT_ABIS", new String[]{"arm64-v8a"});
+        setStaticStringArrayField(Build.class, "SUPPORTED_32_BIT_ABIS", new String[]{"armeabi-v7a", "armeabi"});
+        try {
+            System.setProperty("os.arch", "aarch64");
+        } catch (Throwable ignored) {
+        }
 
         setStaticField(Build.VERSION.class, "RELEASE", p.release);
         setStaticField(Build.VERSION.class, "RELEASE_OR_CODENAME", p.release);
@@ -871,6 +880,24 @@ public final class DeviceIdentityHook {
     }
 
     private static void setStaticField(Class<?> cls, String name, String value) {
+        if (value == null) {
+            return;
+        }
+        try {
+            Field f = cls.getDeclaredField(name);
+            f.setAccessible(true);
+            try {
+                Field mod = Field.class.getDeclaredField("accessFlags");
+                mod.setAccessible(true);
+                mod.setInt(f, f.getModifiers() & ~Modifier.FINAL);
+            } catch (Throwable ignored) {
+            }
+            f.set(null, value);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void setStaticStringArrayField(Class<?> cls, String name, String[] value) {
         if (value == null) {
             return;
         }
@@ -934,6 +961,37 @@ public final class DeviceIdentityHook {
         map.put("ro.build.user", p.user);
         map.put("ro.serialno", p.serialNumber);
         map.put("ro.boot.serialno", p.serialNumber);
+
+        // Anti-emulator SystemProperties & native profile sync
+        boolean isQualcomm = p.glVendor != null && p.glVendor.contains("Qualcomm");
+        String eglDriver = isQualcomm ? "adreno" : "mali";
+        map.put("ro.kernel.qemu", "0");
+        map.put("ro.kernel.qemu.gles", "0");
+        map.put("ro.boot.qemu", "0");
+        map.put("ro.boot.qemu.avd_name", "");
+        map.put("ro.boot.hardware", p.hardware);
+        map.put("ro.hardware.egl", eglDriver);
+        map.put("ro.hardware.vulkan", eglDriver);
+        map.put("ro.build.characteristics", "default");
+        map.put("ro.product.cpu.abi", "arm64-v8a");
+        map.put("ro.product.cpu.abi2", "armeabi-v7a");
+        map.put("ro.product.cpu.abilist", "arm64-v8a,armeabi-v7a,armeabi");
+        map.put("ro.product.cpu.abilist64", "arm64-v8a");
+        map.put("ro.product.cpu.abilist32", "armeabi-v7a,armeabi");
+        map.put("ro.enable.native.bridge.exec", "0");
+        map.put("ro.dalvik.vm.native.bridge", "0");
+        map.put("gsm.version.baseband", "MPSS.DE.3.1.1-00248-GEN_PACK-1");
+        map.put("gsm.operator.alpha", "Vodafone EG");
+        map.put("gsm.sim.operator.alpha", "Vodafone EG");
+        map.put("gsm.operator.numeric", "60202");
+        map.put("gsm.sim.operator.numeric", "60202");
+        map.put("gsm.sim.state", "READY");
+        map.put("cf.gl.vendor", p.glVendor);
+        map.put("cf.gl.renderer", p.glRenderer);
+        map.put("cf.gl.version", p.glVersion);
+        map.put("cf.cpu.cores", p.cpuCores);
+        map.put("cf.soc.model", p.socModel);
+        map.put("cf.soc.manufacturer", p.socManufacturer);
         return map;
     }
 

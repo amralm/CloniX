@@ -20,6 +20,7 @@
 //   Rule 7: ptrace(PTRACE_TRACEME) anti-debugging probes are neutralized returning 0.
 
 #include <jni.h>
+#include <cerrno>
 #include <fcntl.h>
 #include <unistd.h>
 #include <dlfcn.h>
@@ -60,6 +61,9 @@ static std::mutex g_identity_mutex;
 static std::unordered_map<std::string, std::string> g_identity_props;
 static std::atomic<bool> g_identity_props_ready{false};
 static std::atomic<int> g_ram_gb{0};
+static std::string g_gl_vendor;
+static std::string g_gl_renderer;
+static std::string g_gl_version;
 
 using openat_func_t = int (*)(int dirfd, const char* pathname, int flags, mode_t mode);
 using open_func_t = int (*)(const char* pathname, int flags, mode_t mode);
@@ -85,6 +89,7 @@ using statfs_func_t = int (*)(const char* path, struct statfs* buf);
 using statvfs64_func_t = int (*)(const char* path, struct statvfs64* buf);
 using statvfs_func_t = int (*)(const char* path, struct statvfs* buf);
 using sys_prop_get_func_t = int (*)(const char* name, char* value);
+using gl_get_string_func_t = const unsigned char* (*)(unsigned int name);
 
 static openat_func_t orig_openat = nullptr;
 static open_func_t orig_open = nullptr;
@@ -112,6 +117,8 @@ static statfs_func_t orig_statfs = nullptr;
 static statvfs64_func_t orig_statvfs64 = nullptr;
 static statvfs_func_t orig_statvfs = nullptr;
 static sys_prop_get_func_t orig_system_property_get = nullptr;
+static gl_get_string_func_t orig_glGetString_v2 = nullptr;
+static gl_get_string_func_t orig_glGetString_v1 = nullptr;
 
 static std::mutex g_init_mutex;
 static std::once_flag g_install_once;
@@ -187,6 +194,26 @@ static bool is_ProcMountsPath(const char* pathname) {
              (strstr(pathname, "/mounts") != nullptr || strstr(pathname, "/mountinfo") != nullptr)));
 }
 
+static bool is_EmulatorArtifactPath(const char* pathname) {
+    if (!pathname) return false;
+    static const char* const markers[] = {
+        "qemu_pipe", "goldfish_pipe", "/dev/socket/qemud", "/sys/qemu_trace",
+        "qemu-props", "/system/bin/qemud", "libc_malloc_debug_qemu",
+        "init.goldfish.rc", "init.ranchu.rc", "ueventd.goldfish.rc", "ueventd.ranchu.rc",
+        "fstab.ranchu", "fstab.goldfish", "fstab.vbox86", "fstab.nox", "fstab.ttVM",
+        "init.vbox86.rc", "init.nox.rc", "genyd", "vboxguest", "vboxuser",
+        "vboxsf", "vbox86", "nox-prop", "ttVM-prop", "microvirt",
+        "ldinit", "ldbox", "bstfolder", "bluestacks", "nemud",
+        "libhoudini", "/system/bin/houdini", "libndk_translation"
+    };
+    for (const char* m : markers) {
+        if (strstr(pathname, m) != nullptr) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static int create_FilteredMapsFd(const char* target_path = nullptr) {
     const char* p = (target_path && target_path[0] != '\0') ? target_path : "/proc/self/maps";
     int real_fd = orig_openat ? orig_openat(AT_FDCWD, p, O_RDONLY, 0)
@@ -214,7 +241,19 @@ static int create_FilteredMapsFd(const char* target_path = nullptr) {
             strstr(line, "runtime-payload.dex") != nullptr ||
             strstr(line, ".cf_") != nullptr ||
             strstr(line, "[anon:shadowhook") != nullptr ||
-            strstr(line, "[anon:lsplant") != nullptr) {
+            strstr(line, "[anon:lsplant") != nullptr ||
+            strstr(line, "houdini") != nullptr ||
+            strstr(line, "ndk_translation") != nullptr ||
+            strstr(line, "qemu") != nullptr ||
+            strstr(line, "goldfish") != nullptr ||
+            strstr(line, "ranchu") != nullptr ||
+            strstr(line, "vbox") != nullptr ||
+            strstr(line, "bluestacks") != nullptr ||
+            strstr(line, "swiftshader") != nullptr ||
+            strstr(line, "gralloc.ranchu") != nullptr ||
+            strstr(line, "gralloc.goldfish") != nullptr ||
+            strstr(line, "libEGL_emulation") != nullptr ||
+            strstr(line, "libGLESv2_emulation") != nullptr) {
             continue;
         }
 
@@ -289,6 +328,82 @@ static int create_FilteredStatusFd(const char* target_path = nullptr) {
     return mem_fd;
 }
 
+static int create_SyntheticCpuinfoFd() {
+    int mem_fd = static_cast<int>(syscall(__NR_memfd_create, "anon_cpuinfo", MFD_CLOEXEC));
+    if (mem_fd < 0) return -1;
+
+    int cores = 8;
+    std::string soc_mfg = "Qualcomm";
+    std::string soc_model = "SM8650";
+    {
+        std::lock_guard<std::mutex> lock(g_identity_mutex);
+        auto it_cores = g_identity_props.find("cf.cpu.cores");
+        if (it_cores != g_identity_props.end() && !it_cores->second.empty()) {
+            int parsed = atoi(it_cores->second.c_str());
+            if (parsed >= 2 && parsed <= 16) cores = parsed;
+        }
+        auto it_mfg = g_identity_props.find("cf.soc.manufacturer");
+        if (it_mfg != g_identity_props.end() && !it_mfg->second.empty()) {
+            soc_mfg = it_mfg->second;
+        }
+        auto it_mod = g_identity_props.find("cf.soc.model");
+        if (it_mod != g_identity_props.end() && !it_mod->second.empty()) {
+            soc_model = it_mod->second;
+        }
+    }
+
+    std::ostringstream oss;
+    for (int i = 0; i < cores; ++i) {
+        oss << "processor\t: " << i << "\n"
+            << "BogoMIPS\t: 38.40\n"
+            << "Features\t: fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm lrcpc dcpop asimddp\n"
+            << "CPU implementer\t: 0x41\n"
+            << "CPU architecture: 8\n"
+            << "CPU variant\t: 0x2\n"
+            << "CPU part\t: 0xd05\n"
+            << "CPU revision\t: 0\n\n";
+    }
+    oss << "Hardware\t: " << soc_mfg << " " << soc_model << "\n";
+    std::string content = oss.str();
+    write(mem_fd, content.data(), content.size());
+    lseek(mem_fd, 0, SEEK_SET);
+    return mem_fd;
+}
+
+static int create_FilteredTtyDriversFd() {
+    int real_fd = orig_openat ? orig_openat(AT_FDCWD, "/proc/tty/drivers", O_RDONLY, 0)
+                              : static_cast<int>(syscall(__NR_openat, AT_FDCWD, "/proc/tty/drivers", O_RDONLY, 0));
+    if (real_fd < 0) return real_fd;
+
+    int mem_fd = static_cast<int>(syscall(__NR_memfd_create, "anon_tty_drivers", MFD_CLOEXEC));
+    if (mem_fd < 0) {
+        return real_fd;
+    }
+
+    FILE* fp = fdopen(real_fd, "r");
+    if (!fp) {
+        close(real_fd);
+        close(mem_fd);
+        return -1;
+    }
+
+    char line[512];
+    while (fgets(line, sizeof(line), fp) != nullptr) {
+        if (strstr(line, "goldfish") != nullptr ||
+            strstr(line, "qemu") != nullptr ||
+            strstr(line, "vbox") != nullptr ||
+            strstr(line, "ranchu") != nullptr ||
+            strstr(line, "virtio") != nullptr) {
+            continue;
+        }
+        write(mem_fd, line, strlen(line));
+    }
+
+    fclose(fp);
+    lseek(mem_fd, 0, SEEK_SET);
+    return mem_fd;
+}
+
 static int create_FilteredStatFd(const char* target_path = nullptr) {
     const char* p = (target_path && target_path[0] != '\0') ? target_path : "/proc/self/stat";
     int real_fd = orig_openat ? orig_openat(AT_FDCWD, p, O_RDONLY, 0)
@@ -346,6 +461,15 @@ static int create_FilteredMountsFd(const char* target_path = nullptr) {
             strstr(line, "kernelsu") != nullptr ||
             strstr(line, "ksu") != nullptr ||
             strstr(line, "apatch") != nullptr ||
+            strstr(line, "vboxsf") != nullptr ||
+            strstr(line, "virtio") != nullptr ||
+            strstr(line, "bstfolder") != nullptr ||
+            strstr(line, "ldshare") != nullptr ||
+            strstr(line, "sharedfolder") != nullptr ||
+            strstr(line, "vbox") != nullptr ||
+            strstr(line, "qemu") != nullptr ||
+            strstr(line, "goldfish") != nullptr ||
+            strstr(line, "ranchu") != nullptr ||
             strstr(line, ".cf_") != nullptr) {
             continue;
         }
@@ -359,6 +483,82 @@ static int create_FilteredMountsFd(const char* target_path = nullptr) {
             }
         }
         write(mem_fd, s_line.c_str(), s_line.size());
+    }
+
+    fclose(fp);
+    lseek(mem_fd, 0, SEEK_SET);
+    return mem_fd;
+}
+
+static int create_SyntheticCpuinfoFd() {
+    int mem_fd = static_cast<int>(syscall(__NR_memfd_create, "anon_cpuinfo", MFD_CLOEXEC));
+    if (mem_fd < 0) return -1;
+
+    int cores = 8;
+    std::string soc_mfg = "Qualcomm";
+    std::string soc_model = "SM8650";
+    {
+        std::lock_guard<std::mutex> lock(g_identity_mutex);
+        auto it_cores = g_identity_props.find("cf.cpu.cores");
+        if (it_cores != g_identity_props.end() && !it_cores->second.empty()) {
+            int parsed = atoi(it_cores->second.c_str());
+            if (parsed >= 2 && parsed <= 16) cores = parsed;
+        }
+        auto it_mfg = g_identity_props.find("cf.soc.manufacturer");
+        if (it_mfg != g_identity_props.end() && !it_mfg->second.empty()) {
+            soc_mfg = it_mfg->second;
+        }
+        auto it_mod = g_identity_props.find("cf.soc.model");
+        if (it_mod != g_identity_props.end() && !it_mod->second.empty()) {
+            soc_model = it_mod->second;
+        }
+    }
+
+    std::ostringstream oss;
+    for (int i = 0; i < cores; ++i) {
+        oss << "processor\t: " << i << "\n"
+            << "BogoMIPS\t: 38.40\n"
+            << "Features\t: fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm lrcpc dcpop asimddp\n"
+            << "CPU implementer\t: 0x41\n"
+            << "CPU architecture: 8\n"
+            << "CPU variant\t: 0x2\n"
+            << "CPU part\t: 0xd05\n"
+            << "CPU revision\t: 0\n\n";
+    }
+    oss << "Hardware\t: " << soc_mfg << " " << soc_model << "\n";
+    std::string content = oss.str();
+    write(mem_fd, content.data(), content.size());
+    lseek(mem_fd, 0, SEEK_SET);
+    return mem_fd;
+}
+
+static int create_FilteredTtyDriversFd() {
+    int real_fd = orig_openat ? orig_openat(AT_FDCWD, "/proc/tty/drivers", O_RDONLY, 0)
+                              : static_cast<int>(syscall(__NR_openat, AT_FDCWD, "/proc/tty/drivers", O_RDONLY, 0));
+    if (real_fd < 0) return real_fd;
+
+    int mem_fd = static_cast<int>(syscall(__NR_memfd_create, "anon_tty_drivers", MFD_CLOEXEC));
+    if (mem_fd < 0) {
+        return real_fd;
+    }
+
+    FILE* fp = fdopen(real_fd, "r");
+    if (!fp) {
+        close(real_fd);
+        close(mem_fd);
+        return -1;
+    }
+
+    char line[512];
+    while (fgets(line, sizeof(line), fp) != nullptr) {
+        if (strstr(line, "goldfish") != nullptr ||
+            strstr(line, "qemu") != nullptr ||
+            strstr(line, "vbox") != nullptr ||
+            strstr(line, "ranchu") != nullptr ||
+            strstr(line, "virtio") != nullptr) {
+            continue;
+        }
+        write(mem_fd, line, strlen(line));
     }
 
     fclose(fp);
@@ -403,6 +603,82 @@ static int create_FilteredMeminfoFd(int ramGb) {
         } else {
             write(mem_fd, line, strlen(line));
         }
+    }
+
+    fclose(fp);
+    lseek(mem_fd, 0, SEEK_SET);
+    return mem_fd;
+}
+
+static int create_SyntheticCpuinfoFd() {
+    int mem_fd = static_cast<int>(syscall(__NR_memfd_create, "anon_cpuinfo", MFD_CLOEXEC));
+    if (mem_fd < 0) return -1;
+
+    int cores = 8;
+    std::string soc_mfg = "Qualcomm";
+    std::string soc_model = "SM8650";
+    {
+        std::lock_guard<std::mutex> lock(g_identity_mutex);
+        auto it_cores = g_identity_props.find("cf.cpu.cores");
+        if (it_cores != g_identity_props.end() && !it_cores->second.empty()) {
+            int parsed = atoi(it_cores->second.c_str());
+            if (parsed >= 2 && parsed <= 16) cores = parsed;
+        }
+        auto it_mfg = g_identity_props.find("cf.soc.manufacturer");
+        if (it_mfg != g_identity_props.end() && !it_mfg->second.empty()) {
+            soc_mfg = it_mfg->second;
+        }
+        auto it_mod = g_identity_props.find("cf.soc.model");
+        if (it_mod != g_identity_props.end() && !it_mod->second.empty()) {
+            soc_model = it_mod->second;
+        }
+    }
+
+    std::ostringstream oss;
+    for (int i = 0; i < cores; ++i) {
+        oss << "processor\t: " << i << "\n"
+            << "BogoMIPS\t: 38.40\n"
+            << "Features\t: fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm lrcpc dcpop asimddp\n"
+            << "CPU implementer\t: 0x41\n"
+            << "CPU architecture: 8\n"
+            << "CPU variant\t: 0x2\n"
+            << "CPU part\t: 0xd05\n"
+            << "CPU revision\t: 0\n\n";
+    }
+    oss << "Hardware\t: " << soc_mfg << " " << soc_model << "\n";
+    std::string content = oss.str();
+    write(mem_fd, content.data(), content.size());
+    lseek(mem_fd, 0, SEEK_SET);
+    return mem_fd;
+}
+
+static int create_FilteredTtyDriversFd() {
+    int real_fd = orig_openat ? orig_openat(AT_FDCWD, "/proc/tty/drivers", O_RDONLY, 0)
+                              : static_cast<int>(syscall(__NR_openat, AT_FDCWD, "/proc/tty/drivers", O_RDONLY, 0));
+    if (real_fd < 0) return real_fd;
+
+    int mem_fd = static_cast<int>(syscall(__NR_memfd_create, "anon_tty_drivers", MFD_CLOEXEC));
+    if (mem_fd < 0) {
+        return real_fd;
+    }
+
+    FILE* fp = fdopen(real_fd, "r");
+    if (!fp) {
+        close(real_fd);
+        close(mem_fd);
+        return -1;
+    }
+
+    char line[512];
+    while (fgets(line, sizeof(line), fp) != nullptr) {
+        if (strstr(line, "goldfish") != nullptr ||
+            strstr(line, "qemu") != nullptr ||
+            strstr(line, "vbox") != nullptr ||
+            strstr(line, "ranchu") != nullptr ||
+            strstr(line, "virtio") != nullptr) {
+            continue;
+        }
+        write(mem_fd, line, strlen(line));
     }
 
     fclose(fp);
@@ -492,7 +768,18 @@ static int hooked_openat(int dirfd, const char* pathname, int flags, mode_t mode
             if (fd >= 0) return fd;
         }
         if (!is_TrustedSystemCaller(caller)) {
-            if (is_ProcMapsPath(pathname)) {
+            if (is_EmulatorArtifactPath(pathname)) {
+                errno = ENOENT;
+                return -1;
+            }
+            if (g_identity_props_ready.load(std::memory_order_acquire) &&
+                strcmp(pathname, "/proc/cpuinfo") == 0) {
+                int filtered_fd = create_SyntheticCpuinfoFd();
+                if (filtered_fd >= 0) return filtered_fd;
+            } else if (strcmp(pathname, "/proc/tty/drivers") == 0) {
+                int filtered_fd = create_FilteredTtyDriversFd();
+                if (filtered_fd >= 0) return filtered_fd;
+            } else if (is_ProcMapsPath(pathname)) {
                 int filtered_fd = create_FilteredMapsFd(pathname);
                 if (filtered_fd >= 0) return filtered_fd;
             } else if (is_ProcCmdlinePath(pathname)) {
@@ -532,6 +819,10 @@ static int hooked_faccessat(int dirfd, const char* pathname, int mode, int flags
         if (!g_hooks_active.load(std::memory_order_acquire) || orig_faccessat == nullptr) {
             return static_cast<int>(syscall(__NR_faccessat, dirfd, pathname, mode, flags));
         }
+        if (!is_TrustedSystemCaller(caller) && is_EmulatorArtifactPath(pathname)) {
+            errno = ENOENT;
+            return -1;
+        }
         std::string redirected = redirect_Path(pathname, caller);
         return orig_faccessat(dirfd, redirected.c_str(), mode, flags);
     }
@@ -554,6 +845,10 @@ static int hooked_fstatat64(int dirfd, const char* pathname, struct stat64* buf,
             return static_cast<int>(syscall(__NR_newfstatat, dirfd, pathname, buf, flags));
 #endif
         }
+        if (!is_TrustedSystemCaller(caller) && is_EmulatorArtifactPath(pathname)) {
+            errno = ENOENT;
+            return -1;
+        }
         std::string redirected = redirect_Path(pathname, caller);
         return orig_fstatat64(dirfd, redirected.c_str(), buf, flags);
     }
@@ -563,6 +858,10 @@ static int hooked_fstatat64(int dirfd, const char* pathname, struct stat64* buf,
 static int hooked_stat(const char* pathname, struct stat* buf) {
     void* caller = __builtin_return_address(0);
     if (pathname != nullptr) {
+        if (!is_TrustedSystemCaller(caller) && is_EmulatorArtifactPath(pathname)) {
+            errno = ENOENT;
+            return -1;
+        }
         std::string redirected = redirect_Path(pathname, caller);
         if (orig_stat != nullptr) {
             return orig_stat(redirected.c_str(), buf);
@@ -581,6 +880,10 @@ static int hooked_stat(const char* pathname, struct stat* buf) {
 static int hooked_lstat(const char* pathname, struct stat* buf) {
     void* caller = __builtin_return_address(0);
     if (pathname != nullptr) {
+        if (!is_TrustedSystemCaller(caller) && is_EmulatorArtifactPath(pathname)) {
+            errno = ENOENT;
+            return -1;
+        }
         std::string redirected = redirect_Path(pathname, caller);
         if (orig_lstat != nullptr) {
             return orig_lstat(redirected.c_str(), buf);
@@ -627,6 +930,12 @@ static ssize_t hooked_readlinkat(int dirfd, const char* pathname, char* buf, siz
         } else if (s_buf.find("anon_mounts") != std::string::npos) {
             s_buf = "/proc/self/mounts";
             modified = true;
+        } else if (s_buf.find("anon_cpuinfo") != std::string::npos) {
+            s_buf = "/proc/cpuinfo";
+            modified = true;
+        } else if (s_buf.find("anon_tty_drivers") != std::string::npos) {
+            s_buf = "/proc/tty/drivers";
+            modified = true;
         }
         // 2. Origin APK de-cloaking: if fd points to our clean origin APK artifact,
         // report the installed base APK path instead
@@ -671,7 +980,19 @@ static struct dirent* filter_Dirent(DIR* dirp, readdir_func_t orig_fn) {
             if (strncmp(entry->d_name, ".cf_", 4) == 0 ||
                 strstr(entry->d_name, "cloneforge") != nullptr ||
                 strstr(entry->d_name, "shadowhook") != nullptr ||
-                strstr(entry->d_name, "lsplant") != nullptr) {
+                strstr(entry->d_name, "lsplant") != nullptr ||
+                strstr(entry->d_name, "qemu") != nullptr ||
+                strstr(entry->d_name, "goldfish") != nullptr ||
+                strstr(entry->d_name, "ranchu") != nullptr ||
+                strstr(entry->d_name, "vbox") != nullptr ||
+                strstr(entry->d_name, "genyd") != nullptr ||
+                strstr(entry->d_name, "bluestacks") != nullptr ||
+                strstr(entry->d_name, "microvirt") != nullptr ||
+                strstr(entry->d_name, "bignox") != nullptr ||
+                strstr(entry->d_name, "ldinit") != nullptr ||
+                strstr(entry->d_name, "mumu") != nullptr ||
+                strstr(entry->d_name, "houdini") != nullptr ||
+                strstr(entry->d_name, "ndk_translation") != nullptr) {
                 continue; // Skip stealth artifact, advance to next directory entry
             }
         }
@@ -853,11 +1174,52 @@ static int hooked_system_property_get(const char* name, char* value) {
             strcpy(value, "green");
             return 5;
         }
+        if (strncmp(name, "ro.kernel.qemu", 14) == 0 ||
+            strncmp(name, "ro.boot.qemu", 12) == 0 ||
+            strncmp(name, "qemu.", 5) == 0 ||
+            strncmp(name, "init.svc.qemu", 13) == 0 ||
+            strncmp(name, "init.svc.goldfish", 17) == 0 ||
+            strncmp(name, "init.svc.vbox", 13) == 0 ||
+            strncmp(name, "vbox.", 5) == 0 ||
+            strncmp(name, "persist.nox.", 12) == 0 ||
+            strncmp(name, "ro.bluestacks.", 14) == 0 ||
+            strncmp(name, "ro.mumu.", 8) == 0 ||
+            strncmp(name, "ro.ld.", 6) == 0 ||
+            strncmp(name, "ro.microvirt.", 13) == 0 ||
+            strncmp(name, "ro.genymotion.", 14) == 0 ||
+            strncmp(name, "ro.dalvik.vm.isa.arm", 20) == 0) {
+            value[0] = '\0';
+            return 0;
+        }
     }
     if (orig_system_property_get != nullptr) {
         return orig_system_property_get(name, value);
     }
     return __system_property_get(name, value);
+}
+
+static const unsigned char* hooked_glGetString_impl(unsigned int name, gl_get_string_func_t orig_fn) {
+    if (g_identity_props_ready.load(std::memory_order_acquire)) {
+        std::lock_guard<std::mutex> lock(g_identity_mutex);
+        if (name == 0x1F00 && !g_gl_vendor.empty()) {
+            return reinterpret_cast<const unsigned char*>(g_gl_vendor.c_str());
+        }
+        if (name == 0x1F01 && !g_gl_renderer.empty()) {
+            return reinterpret_cast<const unsigned char*>(g_gl_renderer.c_str());
+        }
+        if (name == 0x1F02 && !g_gl_version.empty()) {
+            return reinterpret_cast<const unsigned char*>(g_gl_version.c_str());
+        }
+    }
+    return orig_fn ? orig_fn(name) : nullptr;
+}
+
+static const unsigned char* hooked_glGetString_v2(unsigned int name) {
+    return hooked_glGetString_impl(name, orig_glGetString_v2);
+}
+
+static const unsigned char* hooked_glGetString_v1(unsigned int name) {
+    return hooked_glGetString_impl(name, orig_glGetString_v1);
 }
 
 static long hooked_ptrace(int request, pid_t pid, void* addr, void* data) {
@@ -957,6 +1319,10 @@ static bool install_Hooks_Internal() {
     // 13. ptrace
     shadowhook_hook_sym_name("libc.so", "ptrace", (void*)hooked_ptrace, (void**)&orig_ptrace);
 
+    // 14. OpenGL ES vendor/renderer/version spoofing (neutralizes Emulator OpenGL Translator / SwiftShader)
+    shadowhook_hook_sym_name("libGLESv2.so", "glGetString", (void*)hooked_glGetString_v2, (void**)&orig_glGetString_v2);
+    shadowhook_hook_sym_name("libGLESv1_CM.so", "glGetString", (void*)hooked_glGetString_v1, (void**)&orig_glGetString_v1);
+
     g_installing.store(false, std::memory_order_release);
     return openat_hooked;
 }
@@ -1047,6 +1413,12 @@ Java_dev_cloneforge_runtime_CloneRuntimeEngine_nativeSetDeviceProfile(
     {
         std::lock_guard<std::mutex> lock(g_identity_mutex);
         g_identity_props = std::move(next_props);
+        auto it_v = g_identity_props.find("cf.gl.vendor");
+        g_gl_vendor = (it_v != g_identity_props.end()) ? it_v->second : "";
+        auto it_r = g_identity_props.find("cf.gl.renderer");
+        g_gl_renderer = (it_r != g_identity_props.end()) ? it_r->second : "";
+        auto it_ver = g_identity_props.find("cf.gl.version");
+        g_gl_version = (it_ver != g_identity_props.end()) ? it_ver->second : "";
     }
     g_ram_gb.store(static_cast<int>(ramGb), std::memory_order_release);
     g_identity_props_ready.store(true, std::memory_order_release);

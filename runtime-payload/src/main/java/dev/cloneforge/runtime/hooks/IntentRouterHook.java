@@ -248,10 +248,39 @@ public final class IntentRouterHook {
                     rewriteIntentArgs(method, args);
                     rewriteReceiverFlags(method, args);
                 }
-                return method.invoke(mReal, args);
+                Object ret = method.invoke(mReal, args);
+                if (mName.startsWith("registerReceiver") && ret instanceof Intent) {
+                    sanitizeBatteryIntent((Intent) ret, mClonePkg);
+                }
+                return ret;
             } catch (java.lang.reflect.InvocationTargetException ite) {
                 Throwable cause = ite.getCause();
                 throw (cause != null) ? cause : ite;
+            }
+        }
+
+        private static void sanitizeBatteryIntent(Intent intent, String clonePkg) {
+            try {
+                if (!Intent.ACTION_BATTERY_CHANGED.equals(intent.getAction())) {
+                    return;
+                }
+                int level = intent.getIntExtra("level", -1);
+                int plugged = intent.getIntExtra("plugged", 0);
+                int temp = intent.getIntExtra("temperature", 0);
+                int volt = intent.getIntExtra("voltage", 0);
+                if (temp <= 0 || volt <= 0 || (level == 100 && plugged != 0)) {
+                    int h = Math.abs(clonePkg != null ? clonePkg.hashCode() : 42);
+                    intent.putExtra("level", 64 + (h % 23));
+                    intent.putExtra("scale", 100);
+                    intent.putExtra("status", 3); // BATTERY_STATUS_DISCHARGING
+                    intent.putExtra("plugged", 0);
+                    intent.putExtra("temperature", 315 + (h % 31));
+                    intent.putExtra("voltage", 3920 + (h % 261));
+                    intent.putExtra("health", 2); // BATTERY_HEALTH_GOOD
+                    intent.putExtra("present", true);
+                    intent.putExtra("technology", "Li-ion");
+                }
+            } catch (Throwable ignored) {
             }
         }
 

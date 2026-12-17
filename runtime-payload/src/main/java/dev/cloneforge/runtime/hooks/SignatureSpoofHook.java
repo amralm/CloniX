@@ -390,9 +390,24 @@ public final class SignatureSpoofHook {
     }
 
     private boolean isHiddenPackage(String pkg) {
-        return pkg != null && (pkg.startsWith("com.eplusbot.cloner")
+        if (pkg == null) return false;
+        return pkg.startsWith("com.eplusbot.cloner")
                 || pkg.startsWith("dev.cloneforge")
-                || (pkg.startsWith(mOriginalPkg + ".cf") && !pkg.equals(mClonePkg)));
+                || (pkg.startsWith(mOriginalPkg + ".cf") && !pkg.equals(mClonePkg))
+                || pkg.startsWith("com.bluestacks.")
+                || pkg.startsWith("com.bignox.")
+                || pkg.startsWith("com.microvirt.")
+                || pkg.startsWith("com.ldmnq.")
+                || pkg.startsWith("com.android.ld.")
+                || pkg.startsWith("com.mumu.")
+                || pkg.startsWith("com.netease.mumu")
+                || pkg.startsWith("com.vphonegaga.")
+                || pkg.startsWith("com.genymotion.")
+                || pkg.startsWith("com.google.android.launcher.layouts.genymotion")
+                || pkg.startsWith("com.andy.")
+                || pkg.startsWith("com.koplayer.")
+                || pkg.startsWith("com.nox.")
+                || pkg.startsWith("me.haima.");
     }
 
     private void filterInstalledList(Object result) {

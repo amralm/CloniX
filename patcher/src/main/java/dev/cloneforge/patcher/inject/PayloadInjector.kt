@@ -33,6 +33,7 @@ object PayloadInjector {
         payloadDex: File,
         extraAssets: Map<String, File>,
         nativeLibs: Map<String, List<File>>,
+        stripX86Abis: Boolean = false,
     ) {
         val entries = ApkZipMapper.listEntries(targetApk)
         val existingNames = entries.map { it.name }.toHashSet()
@@ -80,10 +81,11 @@ object PayloadInjector {
             }
         }
 
-        // Drop old V1 signature pairs; the final signature is rebuilt by apksig.
+        // Drop old V1 signature pairs (and x86/x86_64 native libs on emulators so ARM64 engine runs natively).
         val remove: (String) -> Boolean = { name ->
-            name.startsWith("META-INF/") &&
-                SIGNATURE_SUFFIXES.any { name.endsWith(it) }
+            (name.startsWith("META-INF/") &&
+                SIGNATURE_SUFFIXES.any { name.endsWith(it) }) ||
+                (stripX86Abis && (name.startsWith("lib/x86_64/") || name.startsWith("lib/x86/")))
         }
 
         // Guard: never append a duplicate entry name (ZIP readers pick one and
