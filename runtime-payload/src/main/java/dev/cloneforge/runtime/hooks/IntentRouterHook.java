@@ -38,6 +38,9 @@ public final class IntentRouterHook {
     private static final String TAG = "CloneForgeRuntime";
 
     private static volatile boolean sInstalled = false;
+    private static final java.util.Set<Object> sVirtualConnections =
+            java.util.Collections.synchronizedSet(
+                    java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
 
     private IntentRouterHook() {
     }
@@ -225,6 +228,22 @@ public final class IntentRouterHook {
         @Override
         public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
             try {
+                String mName = method.getName();
+                if ("getMemoryInfo".equals(mName) && args != null) {
+                    Object ret = method.invoke(mReal, args);
+                    patchMemoryInfo(args);
+                    return ret;
+                }
+                if ("unbindService".equals(mName) && args != null && args.length >= 1
+                        && sVirtualConnections.remove(args[0])) {
+                    return Boolean.TRUE;
+                }
+                if (mName.startsWith("bind") && mName.contains("Service") && args != null) {
+                    Object intercepted = tryInterceptBindService(method, args);
+                    if (intercepted != null) {
+                        return intercepted;
+                    }
+                }
                 if (args != null) {
                     rewriteIntentArgs(method, args);
                     rewriteReceiverFlags(method, args);
@@ -233,6 +252,163 @@ public final class IntentRouterHook {
             } catch (java.lang.reflect.InvocationTargetException ite) {
                 Throwable cause = ite.getCause();
                 throw (cause != null) ? cause : ite;
+            }
+        }
+
+        private void patchMemoryInfo(Object[] args) {
+            int ramGb = DeviceIdentityHook.getRamGb();
+            if (ramGb <= 0) {
+                return;
+            }
+            long totalBytes = (long) ramGb * 1024L * 1024L * 1024L
+                    - (long) ramGb * 38L * 1024L * 1024L;
+            if (totalBytes <= 0L) {
+                totalBytes = (long) ramGb * 1024L * 1024L * 1024L;
+            }
+            long availBytes = (long) (totalBytes * 0.56);
+            for (Object arg : args) {
+                if (arg instanceof android.app.ActivityManager.MemoryInfo) {
+                    android.app.ActivityManager.MemoryInfo info =
+                            (android.app.ActivityManager.MemoryInfo) arg;
+                    info.totalMem = totalBytes;
+                    info.availMem = availBytes;
+                }
+            }
+        }
+
+        private Object tryInterceptBindService(Method method, Object[] args) {
+            Intent intent = null;
+            Object conn = null;
+            for (Object arg : args) {
+                if (arg instanceof Intent) {
+                    intent = (Intent) arg;
+                } else if (conn == null && isServiceConnection(arg)) {
+                    conn = arg;
+                }
+            }
+            if (intent == null || conn == null) {
+                return null;
+            }
+            String action = intent.getAction();
+            if ("com.google.android.gms.ads.identifier.service.START".equals(action)) {
+                String adId = DeviceIdentityHook.getAdvertisingId();
+                if (adId == null || adId.isEmpty()) {
+                    return null;
+                }
+                sVirtualConnections.add(conn);
+                final android.os.Binder fakeBinder = new android.os.Binder() {
+                    @Override
+                    protected boolean onTransact(int code, android.os.Parcel data,
+                                                 android.os.Parcel reply, int flags)
+                            throws android.os.RemoteException {
+                        String desc = "com.google.android.gms.ads.identifier.internal.IAdvertisingIdService";
+                        if (code == android.os.IBinder.INTERFACE_TRANSACTION) {
+                            if (reply != null) {
+                                reply.writeString(desc);
+                            }
+                            return true;
+                        }
+                        if (code == 1) {
+                            data.enforceInterface(desc);
+                            if (reply != null) {
+                                reply.writeNoException();
+                                reply.writeString(adId);
+                            }
+                            return true;
+                        }
+                        if (code == 2 || code == 6) {
+                            data.enforceInterface(desc);
+                            if (reply != null) {
+                                reply.writeNoException();
+                                reply.writeInt(0);
+                            }
+                            return true;
+                        }
+                        return super.onTransact(code, data, reply, flags);
+                    }
+                };
+                final Object targetConn = conn;
+                final android.content.ComponentName cn = new android.content.ComponentName(
+                        "com.google.android.gms",
+                        "com.google.android.gms.ads.identifier.service.AdvertisingIdService");
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(
+                        () -> notifyServiceConnected(targetConn, cn, fakeBinder));
+                Log.i(TAG, "Intercepted bindService for AdvertisingIdService -> spoofed " + adId);
+                return method.getReturnType() == boolean.class ? Boolean.TRUE : Integer.valueOf(1);
+            }
+            if ("com.google.android.finsky.BIND_GET_INSTALL_REFERRER_SERVICE".equals(action)) {
+                sVirtualConnections.add(conn);
+                final android.os.Binder fakeBinder = new android.os.Binder() {
+                    @Override
+                    protected boolean onTransact(int code, android.os.Parcel data,
+                                                 android.os.Parcel reply, int flags)
+                            throws android.os.RemoteException {
+                        String desc = "com.google.android.finsky.externalreferrer.IGetInstallReferrerService";
+                        if (code == android.os.IBinder.INTERFACE_TRANSACTION) {
+                            if (reply != null) {
+                                reply.writeString(desc);
+                            }
+                            return true;
+                        }
+                        if (code == 1) {
+                            data.enforceInterface(desc);
+                            android.os.Bundle bundle = new android.os.Bundle();
+                            bundle.putString("install_referrer", "utm_source=google-play&utm_medium=organic");
+                            bundle.putLong("referrer_click_timestamp_seconds", 0L);
+                            bundle.putLong("install_begin_timestamp_seconds",
+                                    (System.currentTimeMillis() / 1000L) - 180L);
+                            bundle.putBoolean("google_play_instant", false);
+                            if (reply != null) {
+                                reply.writeNoException();
+                                reply.writeInt(1);
+                                bundle.writeToParcel(reply, 0);
+                            }
+                            return true;
+                        }
+                        return super.onTransact(code, data, reply, flags);
+                    }
+                };
+                final Object targetConn = conn;
+                final android.content.ComponentName cn = new android.content.ComponentName(
+                        "com.android.vending",
+                        "com.google.android.finsky.externalreferrer.GetInstallReferrerService");
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(
+                        () -> notifyServiceConnected(targetConn, cn, fakeBinder));
+                Log.i(TAG, "Intercepted bindService for GetInstallReferrerService -> clean organic");
+                return method.getReturnType() == boolean.class ? Boolean.TRUE : Integer.valueOf(1);
+            }
+            return null;
+        }
+
+        private boolean isServiceConnection(Object arg) {
+            if (arg == null) {
+                return false;
+            }
+            try {
+                Class<?> scClass = Class.forName("android.app.IServiceConnection");
+                return scClass.isInstance(arg);
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+
+        private void notifyServiceConnected(Object conn, android.content.ComponentName cn,
+                                            android.os.IBinder binder) {
+            try {
+                Method m = conn.getClass().getMethod("connected",
+                        android.content.ComponentName.class, android.os.IBinder.class, boolean.class);
+                m.setAccessible(true);
+                m.invoke(conn, cn, binder, false);
+                return;
+            } catch (Throwable ignored) {
+            }
+            try {
+                Method m2 = conn.getClass().getMethod("connected",
+                        android.content.ComponentName.class, android.os.IBinder.class);
+                m2.setAccessible(true);
+                m2.invoke(conn, cn, binder);
+            } catch (Throwable t) {
+                Log.w(TAG, "notifyServiceConnected failed", t);
             }
         }
 

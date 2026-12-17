@@ -438,6 +438,18 @@ public final class DeviceIdentityHook {
         return p == null ? null : p.serialNumber;
     }
 
+    public static int getRamGb() {
+        VirtualDeviceProfile p = sProfile;
+        if (p == null || p.ramGb == null || p.ramGb.isEmpty()) {
+            return 0;
+        }
+        try {
+            return Integer.parseInt(p.ramGb);
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Profile generation
     // ---------------------------------------------------------------------------------------------
