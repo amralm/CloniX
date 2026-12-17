@@ -382,7 +382,7 @@ public final class CloneLeaseGuard {
                 w.flush();
             }
             InputStream stream = (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300)
-                    ? conn.getInputStream() : conn.errorStream;
+                    ? conn.getInputStream() : conn.getErrorStream();
             if (stream == null) return null;
             StringBuilder sb = new StringBuilder();
             try (BufferedReader br = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
