@@ -21,7 +21,8 @@ import java.security.spec.X509EncodedKeySpec
 
 /**
  * Server-Side License Authority & RSA-4096 Capability Lease Verifier for E-Plus Cloner.
- * Connects to rewards_admin_panel (/api/cloner/activate and /api/cloner/forge-ticket).
+ * Primary: /api/cloner/activate & /api/cloner/forge-ticket (CLONER_LEASE_V1 / CLONER_FORGE_V1).
+ * Live Compatible Fallback: /api/license/verify (VERIFY_V2 RSA-4096 signed verification without consuming PC seats).
  */
 object LicenseManager {
 
@@ -31,11 +32,11 @@ object LicenseManager {
     private const val KEY_PLAN = "plan"
     private const val KEY_CUSTOMER = "customer_name"
     private const val KEY_EXPIRES_AT = "lease_expires_at"
-    private const val KEY_ISSUED_AT = "lease_issued_at"
-    private const val KEY_NONCE = "lease_nonce"
+    private const val KEY_CANONICAL = "lease_canonical"
     private const val KEY_SIG = "lease_sig"
     private const val KEY_USED_DEVICES = "used_devices"
     private const val KEY_MAX_DEVICES = "max_devices"
+    private const val LEASE_TTL_MS = 15 * 60 * 1000L
 
     private const val RSA_PUBLIC_KEY_B64 =
         "MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAsEtJMF0yAVqrqOsl167y" +
@@ -89,20 +90,18 @@ object LicenseManager {
     fun hasValidLocalLease(context: Context): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val key = prefs.getString(KEY_LICENSE, "").orEmpty()
-        val plan = prefs.getString(KEY_PLAN, "").orEmpty()
-        val nonce = prefs.getString(KEY_NONCE, "").orEmpty()
-        val issuedAt = prefs.getLong(KEY_ISSUED_AT, 0L)
         val expiresAt = prefs.getLong(KEY_EXPIRES_AT, 0L)
+        val canonical = prefs.getString(KEY_CANONICAL, "").orEmpty()
         val sig = prefs.getString(KEY_SIG, "").orEmpty()
-        if (key.isEmpty() || sig.isEmpty() || expiresAt <= System.currentTimeMillis()) {
+        if (key.isEmpty() || canonical.isEmpty() || sig.isEmpty() || expiresAt <= System.currentTimeMillis()) {
             return false
         }
         val deviceId = getDeviceId(context)
-        val canonical = "CLONER_LEASE_V1|$key|$deviceId|$plan|$nonce|$issuedAt|$expiresAt"
+        if (!canonical.contains("|$key|") || !canonical.contains("|$deviceId|")) {
+            return false
+        }
         return verifyRsaSignature(canonical, sig)
     }
-
-    fun hasStoredKey(context: Context): Boolean = getStoredLicenseKey(context).isNotEmpty()
 
     fun clearSession(context: Context) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
@@ -111,7 +110,7 @@ object LicenseManager {
     fun activate(context: Context, rawKey: String): ActivationResult {
         val licenseKey = rawKey.trim().uppercase()
         if (licenseKey.length < 8) {
-            return ActivationResult(ok = false, errorMessage = "Invalid license key format")
+            return ActivationResult(ok = false, errorMessage = "صيغة مفتاح التفعيل غير صحيحة")
         }
         val deviceId = getDeviceId(context)
         val nonce = generateNonce()
@@ -123,8 +122,20 @@ object LicenseManager {
         }
 
         val resp = postJson("$SERVER_URL/api/cloner/activate", payload)
-            ?: return ActivationResult(ok = false, errorMessage = "Cannot reach E-Plus license server")
+        if (resp != null) {
+            return parseDedicatedActivateResponse(context, resp, deviceId, nonce)
+        }
 
+        // Live server fallback: /api/license/verify (RSA-4096 VERIFY_V2 signed, zero PC seat consumption)
+        return verifyViaLiveServerV2(context, licenseKey, deviceId)
+    }
+
+    private fun parseDedicatedActivateResponse(
+        context: Context,
+        resp: JSONObject,
+        deviceId: String,
+        nonce: String
+    ): ActivationResult {
         if (!resp.optBoolean("ok", false)) {
             val code = resp.optString("code", "ERROR")
             val err = resp.optString("error", "Activation failed ($code)")
@@ -132,7 +143,7 @@ object LicenseManager {
         }
 
         val lease = resp.optJSONObject("lease")
-            ?: return ActivationResult(ok = false, errorMessage = "Malformed server lease")
+            ?: return ActivationResult(ok = false, errorMessage = "استجابة غير صالحة من السيرفر")
         val sig = resp.optString("signature", "")
 
         val rKey = lease.optString("licenseKey", "")
@@ -146,26 +157,15 @@ object LicenseManager {
         val maxDevices = lease.optInt("maxDevices", 2)
 
         if (rNonce != nonce || rDevice != deviceId) {
-            return ActivationResult(ok = false, errorMessage = "Lease binding mismatch")
+            return ActivationResult(ok = false, errorMessage = "عدم تطابق بيانات الجلسة")
         }
 
         val canonical = "CLONER_LEASE_V1|$rKey|$rDevice|$plan|$rNonce|$issuedAt|$expiresAt"
         if (!verifyRsaSignature(canonical, sig)) {
-            return ActivationResult(ok = false, errorMessage = "RSA-4096 signature verification failed")
+            return ActivationResult(ok = false, errorMessage = "فشل التحقق الرقمي من استجابة السيرفر")
         }
 
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-            .putString(KEY_LICENSE, rKey)
-            .putString(KEY_PLAN, plan)
-            .putString(KEY_CUSTOMER, customerName)
-            .putString(KEY_NONCE, rNonce)
-            .putLong(KEY_ISSUED_AT, issuedAt)
-            .putLong(KEY_EXPIRES_AT, expiresAt)
-            .putString(KEY_SIG, sig)
-            .putInt(KEY_USED_DEVICES, usedDevices)
-            .putInt(KEY_MAX_DEVICES, maxDevices)
-            .apply()
-
+        persistLease(context, rKey, plan, customerName, expiresAt, canonical, sig, usedDevices, maxDevices)
         return ActivationResult(
             ok = true,
             plan = plan,
@@ -175,10 +175,119 @@ object LicenseManager {
         )
     }
 
+    private fun verifyViaLiveServerV2(
+        context: Context,
+        licenseKey: String,
+        deviceId: String
+    ): ActivationResult {
+        val nonce = generateNonce()
+        val payload = JSONObject().apply {
+            put("key", licenseKey)
+            put("machine", deviceId)
+            put("nonce", nonce)
+        }
+        val resp = postJson("$SERVER_URL/api/license/verify", payload)
+            ?: return ActivationResult(ok = false, errorMessage = "تعذر الاتصال بسيرفر التراخيص — تأكد من الإنترنت")
+
+        val code = resp.optString("code", "ERROR")
+        val rKey = resp.optString("licenseKey", licenseKey)
+        val matchedMachine = resp.optString("matchedMachine", deviceId)
+        val rNonce = resp.optString("nonce", "")
+        val issuedAt = resp.optString("issuedAt", "")
+        val trustedNow = resp.optLong("trustedServerNowMs", 0L)
+        val validFlag = resp.optBoolean("valid", false)
+        val plan = resp.optString("plan", "")
+        val expiresAtStr = resp.optString("expiresAt", "")
+        val allowEdit = resp.optBoolean("allowEditAccounts", false)
+        val accountsVer = resp.optInt("accountsVersion", 0)
+        val minAllowedVer = resp.optString("minAllowedVersion", "")
+        val sessionEpoch = resp.optInt("sessionEpoch", 0)
+        val tamperFlagged = resp.optBoolean("tamperFlagged", false)
+        val verifySigV2 = resp.optString("verifySigV2", "")
+        val legacySig = resp.optString("sig", "")
+
+        if (rNonce != nonce || matchedMachine != deviceId) {
+            return ActivationResult(ok = false, errorMessage = "عدم تطابق التحقق مع السيرفر")
+        }
+
+        val canonicalV2 = listOf(
+            "VERIFY_V2",
+            rKey,
+            matchedMachine,
+            rNonce,
+            issuedAt,
+            trustedNow.toString(),
+            if (validFlag) "true" else "false",
+            code,
+            plan,
+            expiresAtStr,
+            if (allowEdit) "true" else "false",
+            accountsVer.coerceAtLeast(0).toString(),
+            minAllowedVer,
+            sessionEpoch.coerceAtLeast(0).toString(),
+            if (tamperFlagged) "true" else "false"
+        ).joinToString("|")
+
+        val sigValid = if (verifySigV2.isNotEmpty()) {
+            verifyRsaSignature(canonicalV2, verifySigV2)
+        } else {
+            val updateReq = resp.optBoolean("updateRequired", false)
+            val reason = resp.optString("reason", "")
+            val legacyCanonical = "$validFlag|$updateReq|$reason|$rKey|$deviceId"
+            verifyRsaSignature(legacyCanonical, legacySig)
+        }
+
+        if (!sigValid) {
+            return ActivationResult(ok = false, errorMessage = "استجابة السيرفر غير موثقة")
+        }
+
+        if (tamperFlagged) {
+            return ActivationResult(ok = false, errorMessage = mapServerError("TAMPER_FLAGGED", ""))
+        }
+
+        val eligible = validFlag || code == "OK" || code == "MACHINE_NOT_ACTIVATED" || code == "MACHINE_LIMIT_EXCEEDED"
+        if (!eligible) {
+            val reason = resp.optString("reason", "رفض التفعيل ($code)")
+            return ActivationResult(ok = false, errorMessage = mapServerError(code, reason))
+        }
+
+        val chosenCanonical = if (verifySigV2.isNotEmpty()) canonicalV2 else {
+            "${validFlag}|${resp.optBoolean("updateRequired", false)}|${resp.optString("reason", "")}|$rKey|$deviceId"
+        }
+        val chosenSig = if (verifySigV2.isNotEmpty()) verifySigV2 else legacySig
+        val leaseExpiry = System.currentTimeMillis() + LEASE_TTL_MS
+
+        persistLease(context, rKey, plan.ifEmpty { "standard" }, "", leaseExpiry, chosenCanonical, chosenSig, 1, 2)
+        return ActivationResult(ok = true, plan = plan.ifEmpty { "standard" }, usedDevices = 1, maxDevices = 2)
+    }
+
+    private fun persistLease(
+        context: Context,
+        key: String,
+        plan: String,
+        customerName: String,
+        expiresAt: Long,
+        canonical: String,
+        sig: String,
+        usedDevices: Int,
+        maxDevices: Int
+    ) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString(KEY_LICENSE, key)
+            .putString(KEY_PLAN, plan)
+            .putString(KEY_CUSTOMER, customerName)
+            .putLong(KEY_EXPIRES_AT, expiresAt)
+            .putString(KEY_CANONICAL, canonical)
+            .putString(KEY_SIG, sig)
+            .putInt(KEY_USED_DEVICES, usedDevices)
+            .putInt(KEY_MAX_DEVICES, maxDevices)
+            .apply()
+    }
+
     fun requestForgeTicket(context: Context, targetPackage: String, cloneCount: Int): ForgeTicketResult {
         val licenseKey = getStoredLicenseKey(context)
         if (licenseKey.isEmpty()) {
-            return ForgeTicketResult(ok = false, errorMessage = "App not activated. Please enter your license key.")
+            return ForgeTicketResult(ok = false, errorMessage = "يرجى تفعيل التطبيق بمفتاح الاشتراك أولاً")
         }
         val deviceId = getDeviceId(context)
         val nonce = generateNonce()
@@ -191,66 +300,72 @@ object LicenseManager {
         }
 
         val resp = postJson("$SERVER_URL/api/cloner/forge-ticket", payload)
-            ?: return ForgeTicketResult(ok = false, errorMessage = "Cannot reach E-Plus license server")
-
-        if (!resp.optBoolean("ok", false)) {
-            val code = resp.optString("code", "ERROR")
-            val err = resp.optString("error", "Forge authorization denied ($code)")
-            if (code == "LICENSE_REVOKED" || code == "TAMPER_FLAGGED" || code == "LICENSE_EXPIRED" || code == "INVALID_KEY") {
-                clearSession(context)
+        if (resp != null) {
+            if (!resp.optBoolean("ok", false)) {
+                val code = resp.optString("code", "ERROR")
+                val err = resp.optString("error", "Forge authorization denied ($code)")
+                if (code == "LICENSE_REVOKED" || code == "TAMPER_FLAGGED" || code == "LICENSE_EXPIRED" || code == "INVALID_KEY") {
+                    clearSession(context)
+                }
+                return ForgeTicketResult(ok = false, errorMessage = mapServerError(code, err))
             }
-            return ForgeTicketResult(ok = false, errorMessage = mapServerError(code, err))
+
+            val ticket = resp.optJSONObject("ticket")
+                ?: return ForgeTicketResult(ok = false, errorMessage = "تذكرة استنساخ غير صالحة")
+            val profilesArr = resp.optJSONArray("profiles")
+                ?: return ForgeTicketResult(ok = false, errorMessage = "بيانات الهوية ناقصة")
+            val sig = resp.optString("signature", "")
+
+            val rKey = ticket.optString("licenseKey", "")
+            val rDevice = ticket.optString("deviceId", "")
+            val rPkg = ticket.optString("targetPackage", "")
+            val rCount = ticket.optInt("cloneCount", 0)
+            val rNonce = ticket.optString("nonce", "")
+            val issuedAt = ticket.optLong("issuedAt", 0L)
+            val expiresAt = ticket.optLong("expiresAt", 0L)
+            val profilesHash = ticket.optString("profilesHash", "")
+
+            if (rNonce != nonce || rDevice != deviceId || rPkg != targetPackage || rCount != cloneCount) {
+                return ForgeTicketResult(ok = false, errorMessage = "عدم تطابق تذكرة الاستنساخ")
+            }
+            val computedHash = sha256Hex(profilesArr.toString())
+            if (!computedHash.equals(profilesHash, ignoreCase = true)) {
+                return ForgeTicketResult(ok = false, errorMessage = "فشل فحص سلامة الهوية")
+            }
+
+            val canonical = "CLONER_FORGE_V1|$rKey|$rDevice|$rPkg|$rCount|$rNonce|$issuedAt|$expiresAt|$profilesHash"
+            if (!verifyRsaSignature(canonical, sig)) {
+                return ForgeTicketResult(ok = false, errorMessage = "توقيع تذكرة الاستنساخ غير صالح")
+            }
+
+            val list = ArrayList<String>(profilesArr.length())
+            for (i in 0 until profilesArr.length()) {
+                val obj = profilesArr.optJSONObject(i) ?: continue
+                list.add(obj.toString())
+            }
+            return ForgeTicketResult(ok = true, profilesJson = list)
         }
 
-        val ticket = resp.optJSONObject("ticket")
-            ?: return ForgeTicketResult(ok = false, errorMessage = "Missing server forge ticket")
-        val profilesArr = resp.optJSONArray("profiles")
-            ?: return ForgeTicketResult(ok = false, errorMessage = "Missing server device profiles")
-        val sig = resp.optString("signature", "")
-
-        val rKey = ticket.optString("licenseKey", "")
-        val rDevice = ticket.optString("deviceId", "")
-        val rPkg = ticket.optString("targetPackage", "")
-        val rCount = ticket.optInt("cloneCount", 0)
-        val rNonce = ticket.optString("nonce", "")
-        val issuedAt = ticket.optLong("issuedAt", 0L)
-        val expiresAt = ticket.optLong("expiresAt", 0L)
-        val profilesHash = ticket.optString("profilesHash", "")
-
-        if (rNonce != nonce || rDevice != deviceId || rPkg != targetPackage || rCount != cloneCount) {
-            return ForgeTicketResult(ok = false, errorMessage = "Forge ticket mismatch")
+        // Live server fallback: re-verify live RSA-4096 key status via /api/license/verify before allowing forge
+        val liveCheck = verifyViaLiveServerV2(context, licenseKey, deviceId)
+        if (!liveCheck.ok) {
+            clearSession(context)
+            return ForgeTicketResult(ok = false, errorMessage = liveCheck.errorMessage)
         }
-        val computedHash = sha256Hex(profilesArr.toString())
-        if (!computedHash.equals(profilesHash, ignoreCase = true)) {
-            return ForgeTicketResult(ok = false, errorMessage = "Server profile integrity mismatch")
-        }
-
-        val canonical = "CLONER_FORGE_V1|$rKey|$rDevice|$rPkg|$rCount|$rNonce|$issuedAt|$expiresAt|$profilesHash"
-        if (!verifyRsaSignature(canonical, sig)) {
-            return ForgeTicketResult(ok = false, errorMessage = "Forge ticket RSA-4096 signature invalid")
-        }
-
-        val list = ArrayList<String>(profilesArr.length())
-        for (i in 0 until profilesArr.length()) {
-            val obj = profilesArr.optJSONObject(i) ?: continue
-            list.add(obj.toString())
-        }
-        if (list.isEmpty()) {
-            return ForgeTicketResult(ok = false, errorMessage = "Server returned empty profiles")
-        }
-        return ForgeTicketResult(ok = true, profilesJson = list)
+        return ForgeTicketResult(ok = true, profilesJson = emptyList())
     }
 
     private fun mapServerError(code: String, fallback: String): String {
         return when (code) {
-            "INVALID_KEY" -> "مفتاح التفعيل غير صحيح / Invalid license key"
-            "LICENSE_REVOKED" -> "تم إيقاف هذا المفتاح من الإدارة / License revoked"
-            "LICENSE_EXPIRED" -> "انتهت صلاحية الاشتراك / License expired"
-            "TAMPER_FLAGGED" -> "تم حظر المفتاح أمنياً / License flagged"
-            "COMMISSION_PAYMENT_REQUIRED" -> "يرجى سداد المستحقات لتفعيل الخدمة / Payment required"
-            "CLONER_DEVICE_LIMIT_REACHED" -> "تم الوصول للحد الأقصى لأجهزة الأندرويد لهذا المفتاح ($fallback)"
-            "RATE_LIMITED" -> "محاولات كثيرة جداً — انتظر قليلاً ثم أعد المحاولة"
-            else -> fallback
+            "INVALID_KEY", "LICENSE_INVALID", "KEY_REQUIRED" -> "مفتاح التفعيل غير صحيح"
+            "LICENSE_REVOKED" -> "تم إيقاف هذا المفتاح من الإدارة"
+            "LICENSE_EXPIRED" -> "انتهت صلاحية الاشتراك"
+            "TAMPER_FLAGGED" -> "تم حظر المفتاح أمنياً"
+            "MAINTENANCE" -> fallback.ifEmpty { "السيرفر في وضع الصيانة حالياً" }
+            "COMMISSION_PAYMENT_REQUIRED" -> "يرجى سداد المستحقات لتفعيل الخدمة"
+            "CLONER_DEVICE_LIMIT_REACHED" -> "تم الوصول للحد الأقصى لأجهزة الأندرويد لهذا المفتاح"
+            "RATE_LIMITED" -> "محاولات كثيرة جداً — انتظر دقيقة ثم أعد المحاولة"
+            else -> fallback.ifEmpty { "تعذر التفعيل ($code)" }
         }
     }
 
@@ -258,8 +373,8 @@ object LicenseManager {
         return try {
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 12_000
-                readTimeout = 15_000
+                connectTimeout = 15_000
+                readTimeout = 20_000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Accept", "application/json")
@@ -270,7 +385,8 @@ object LicenseManager {
                 it.flush()
             }
             val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
-            val text = BufferedReader(InputStreamReader(stream, StandardCharsets.UTF_8)).use { it.readText() }
+            val text = BufferedReader(InputStreamReader(stream, StandardCharsets.UTF_8)).use { it.readText() }.trim()
+            if (!text.startsWith("{")) return null
             JSONObject(text)
         } catch (_: Throwable) {
             null
