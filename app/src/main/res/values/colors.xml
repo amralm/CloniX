@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#1B1F2E</color>
+    <color name="ic_launcher_background">#060A13</color>
 
     <!-- CloneForge brand accents -->
     <color name="cf_primary">#B69CFF</color>

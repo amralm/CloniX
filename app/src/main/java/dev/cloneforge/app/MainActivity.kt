@@ -168,6 +168,7 @@ class MainActivity : AppCompatActivity() {
         }
         prefs.applyTheme()
         setContentView(R.layout.activity_main)
+        dev.cloneforge.app.security.ClonerUpdater.checkForUpdate(this)
 
         initViews()
         setupBottomNav()

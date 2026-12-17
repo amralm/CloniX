@@ -277,6 +277,10 @@ object LicenseManager {
         }
     }
 
+    fun verifyExternalRsaSignature(data: String, sigB64: String): Boolean {
+        return verifyRsaSignature(data, sigB64)
+    }
+
     private fun verifyRsaSignature(data: String, sigB64: String): Boolean {
         return try {
             if (sigB64.isEmpty()) return false

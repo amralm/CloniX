@@ -1,0 +1,49 @@
+<!-- Drop-in E-Plus Cloner Android Card + Unified Neon Intro for https://eplus-bot.pages.dev/ -->
+<link rel="stylesheet" href="./eplus-neon-intro.css" />
+
+<section class="eplus-cloner-card" id="eplus-cloner-download">
+  <div class="eplus-neon-stage">
+    <div class="eplus-neon-halo"></div>
+    <img class="eplus-neon-logo" src="./eplus-master-logo.png" alt="E-Plus Master Logo" />
+  </div>
+
+  <h2 style="margin:0 0 6px;font-size:24px;">E-Plus Cloner <span id="epc-ver" style="color:#38bdf8;">v2.0.0</span></h2>
+  <p style="margin:0;color:#94a3b8;font-size:13px;">
+    استنساخ تطبيقات أندرويد 9+ إلى 16 بعزل كامل للهوية والـ Ad ID و User-Agent والرام وتفعيل RSA-4096 من سيرفر E-Plus Bot
+  </p>
+
+  <div class="eplus-pill-row">
+    <span class="eplus-pill">RSA-4096 Licensed</span>
+    <span class="eplus-pill">Zero-Leak Isolation</span>
+    <span class="eplus-pill">Android 9 – 16</span>
+    <span class="eplus-pill">Root · Shizuku · Standard</span>
+  </div>
+
+  <a id="epc-download-btn" class="eplus-dl-btn" href="https://rewards-admin-panel-production.onrender.com/api/public/cloner/manifest" target="_blank" rel="noopener">
+    تحميل E-Plus Cloner APK
+  </a>
+  <p id="epc-meta" style="margin:12px 0 0;color:#64748b;font-size:11px;font-family:monospace;">
+    Developed by Omar (OmarOGM) &amp; Amr (amralm405) · E-Plus Bot Team
+  </p>
+</section>
+
+<script>
+(async function hydrateEPlusClonerCard() {
+  const API = "https://rewards-admin-panel-production.onrender.com";
+  try {
+    const res = await fetch(API + "/api/public/download/latest", { cache: "no-store" });
+    const data = await res.json();
+    const c = data && data.cloner;
+    if (c && c.url) {
+      document.getElementById("epc-ver").textContent = "v" + c.version;
+      const btn = document.getElementById("epc-download-btn");
+      btn.href = c.url;
+      btn.textContent = "تحميل E-Plus Cloner v" + c.version + " APK";
+      if (c.sha256) {
+        document.getElementById("epc-meta").textContent =
+          "SHA-256: " + c.sha256.slice(0, 16) + "… · Omar (OmarOGM) & Amr (amralm405)";
+      }
+    }
+  } catch (_) {}
+})();
+</script>
