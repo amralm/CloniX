@@ -320,7 +320,19 @@ public final class DeviceIdentityHook {
                     || loaded.glRenderer == null || loaded.glRenderer.isEmpty()) {
                 String oldProxyHost = loaded != null ? loaded.proxyHost : "";
                 String oldProxyPort = loaded != null ? loaded.proxyPort : "";
-                loaded = generateProfile(clonePkg);
+                VirtualDeviceProfile serverLoaded = null;
+                try {
+                    byte[] spBytes = dev.cloneforge.runtime.engine.ApkAssets.readAsset(
+                            dev.cloneforge.runtime.CloneRuntimeEngine.getApkPath(),
+                            "assets/cloneforge/server_profile.json");
+                    if (spBytes != null && spBytes.length > 0) {
+                        serverLoaded = fromJson(new String(spBytes, StandardCharsets.UTF_8));
+                    }
+                } catch (Throwable ignored) {
+                }
+                loaded = (serverLoaded != null && serverLoaded.model != null && !serverLoaded.model.isEmpty())
+                        ? serverLoaded
+                        : generateProfile(clonePkg);
                 loaded.proxyHost = oldProxyHost;
                 loaded.proxyPort = oldProxyPort;
                 writeProfile(f, loaded);

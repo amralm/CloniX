@@ -67,7 +67,8 @@ class CloneForgePipeline(
         badgeEnabled: Boolean = true,
         useRoot: Boolean = false,
         useShizuku: Boolean = false,
-        compactStorage: Boolean = true
+        compactStorage: Boolean = true,
+        serverProfileJson: String? = null
     ): CloneResult {
         val cloneSuffix = CfConstants.cloneSuffix(cloneIndex)
         val mutatedPackage = "$targetPackage.$cloneSuffix"
@@ -157,6 +158,11 @@ class CloneForgePipeline(
             val extraAssets = LinkedHashMap<String, File>().apply {
                 put(CfConstants.APK_ASSET_CONFIG, configJson)
                 put(CfConstants.APK_ASSET_CERT, originCert)
+                if (!serverProfileJson.isNullOrBlank()) {
+                    val serverProfileFile = File(payloadDir, "server_profile.json")
+                    serverProfileFile.writeText(serverProfileJson, Charsets.UTF_8)
+                    put("assets/cloneforge/server_profile.json", serverProfileFile)
+                }
                 if (!compactStorage && originApkBin.isFile) {
                     put(CfConstants.APK_ASSET_ORIGIN_APK, originApkBin)
                 }

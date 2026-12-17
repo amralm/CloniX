@@ -83,7 +83,8 @@ class CloneService : LifecycleService() {
         hueEnabled: Boolean,
         rootInstall: Boolean,
         shizukuInstall: Boolean,
-        silent: Boolean
+        silent: Boolean,
+        serverProfileJson: String? = null
     ) {
         val history = CloneHistoryStore(this)
         val totalApps = targetPackages.size
@@ -95,7 +96,29 @@ class CloneService : LifecycleService() {
                     defaultLabel(targetPackage)
                 }
 
+                val ticket = dev.cloneforge.app.security.LicenseManager
+                    .requestForgeTicket(applicationContext, targetPackage, cloneCount)
+                if (!ticket.ok) {
+                    val err = ticket.errorMessage.ifEmpty { "Server license verification failed" }
+                    CloneBus.post(
+                        CloneBus.CloneProgressEvent(
+                            targetPackage = targetPackage,
+                            labelPrefix = effectivePrefix,
+                            cloneIndex = 1,
+                            totalClones = cloneCount,
+                            percent = -1,
+                            message = err,
+                            finished = true,
+                            success = false,
+                            mutatedPackage = null,
+                            sessionId = -1
+                        )
+                    )
+                    continue
+                }
+
                 for (index in 1..cloneCount) {
+                    val serverProfileJson = ticket.profilesJson.getOrNull(index - 1)
                     runCatching {
                         buildOneClone(
                             history = history,
@@ -110,7 +133,8 @@ class CloneService : LifecycleService() {
                             hueEnabled = hueEnabled,
                             rootInstall = rootInstall,
                             shizukuInstall = shizukuInstall,
-                            silent = silent
+                            silent = silent,
+                            serverProfileJson = serverProfileJson
                         )
                     }.onFailure { t ->
                         Log.e(TAG, "clone #$index of $targetPackage crashed", t)
@@ -151,7 +175,8 @@ class CloneService : LifecycleService() {
         hueEnabled: Boolean,
         rootInstall: Boolean,
         shizukuInstall: Boolean,
-        silent: Boolean
+        silent: Boolean,
+        serverProfileJson: String? = null
     ) {
         val contentLabel = if (addNumberName) "$labelPrefix #$index" else labelPrefix
         val badgeText = if (addNumberIcon) "#$index" else null
@@ -199,7 +224,8 @@ class CloneService : LifecycleService() {
             badgeEnabled = addNumberIcon,
             useRoot = rootInstall,
             useShizuku = shizukuInstall,
-            compactStorage = compactStorage
+            compactStorage = compactStorage,
+            serverProfileJson = serverProfileJson
         )
         withContext(Dispatchers.Main.immediate) {
             CloneBus.post(CloneBus.CloneProgressEvent(

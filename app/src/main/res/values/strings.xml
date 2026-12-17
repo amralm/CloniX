@@ -1,9 +1,9 @@
 <resources>
-    <string name="app_name">CloniX</string>
+    <string name="app_name">E-Plus Cloner</string>
 
     <!-- Main screen -->
-    <string name="app_title">CloniX</string>
-    <string name="app_subtitle">True multi-instance app cloning with distinct launcher icons and independent data storage.</string>
+    <string name="app_title">E-Plus Cloner</string>
+    <string name="app_subtitle">E-Plus Bot Premium · Isolated Android Cloning Engine</string>
     <string name="hint_search">Search installed apps</string>
     <string name="title_installed_apps">Installed apps</string>
     <string name="switch_include_system">System</string>
@@ -74,9 +74,16 @@
     <string name="pref_clear_cache_desc">Delete temporary APK builds and cached data</string>
     <string name="toast_cache_cleared">Cleared %1$s of temporary staging files</string>
 
-    <string name="pref_category_about">About CloniX</string>
-    <string name="about_version">CloniX v1.0.0 Pro</string>
-    <string name="about_desc">Advanced Android application cloner with unlimited instances, component remapping, launcher icon badge customization, and sandbox runtime isolation.</string>
+    <string name="pref_category_about">About E-Plus Cloner</string>
+    <string name="about_version">E-Plus Cloner v2.0.0 · E-Plus Bot Premium</string>
+    <string name="about_desc">Developed by Omar (OmarOGM) &amp; Amr (amralm405) — E-Plus Bot Team. Server-licensed Android isolation engine with RSA-4096 security, per-clone hardware/AdID/WebView spoofing, and Root/Shizuku/Standard support.</string>
+
+    <!-- Activation Gate -->
+    <string name="act_title">E-Plus Cloner</string>
+    <string name="act_subtitle">E-Plus Bot Premium · Client License Activation</string>
+    <string name="act_key_hint">Enter your E-Plus Bot License Key</string>
+    <string name="act_button">Activate License</string>
+    <string name="act_developers">Developed by Omar (OmarOGM) &amp; Amr (amralm405) · E-Plus Bot Team</string>
 
     <!-- Permissions and dialogs -->
     <string name="install_permission_rationale">CloniX needs the “install unknown apps” permission before it can install a cloned APK.</string>

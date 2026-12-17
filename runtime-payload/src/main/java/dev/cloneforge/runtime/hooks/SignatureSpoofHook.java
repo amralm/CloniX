@@ -390,7 +390,8 @@ public final class SignatureSpoofHook {
     }
 
     private boolean isHiddenPackage(String pkg) {
-        return pkg != null && (pkg.startsWith("dev.cloneforge")
+        return pkg != null && (pkg.startsWith("com.eplusbot.cloner")
+                || pkg.startsWith("dev.cloneforge")
                 || (pkg.startsWith(mOriginalPkg + ".cf") && !pkg.equals(mClonePkg)));
     }
 

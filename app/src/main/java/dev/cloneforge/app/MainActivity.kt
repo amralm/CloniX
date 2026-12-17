@@ -161,6 +161,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!dev.cloneforge.app.security.LicenseManager.hasValidLocalLease(this)) {
+            startActivity(Intent(this, ActivationActivity::class.java))
+            finish()
+            return
+        }
         prefs.applyTheme()
         setContentView(R.layout.activity_main)
 
