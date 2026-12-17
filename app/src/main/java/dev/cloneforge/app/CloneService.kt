@@ -15,6 +15,8 @@ import dev.cloneforge.patcher.pipeline.CloneForgePipeline
 import dev.cloneforge.patcher.pipeline.CloneResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -26,6 +28,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class CloneService : LifecycleService() {
 
     private val notificationManager by lazy { NotificationManagerCompat.from(this) }
+    private val jobMutex = Mutex()
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -89,69 +92,74 @@ class CloneService : LifecycleService() {
         val history = CloneHistoryStore(this)
         val totalApps = targetPackages.size
         try {
-            for ((pkgIdx, targetPackage) in targetPackages.withIndex()) {
-                val effectivePrefix = if (totalApps == 1 && !labelPrefix.isNullOrBlank()) {
-                    labelPrefix
-                } else {
-                    defaultLabel(targetPackage)
-                }
+            jobMutex.withLock {
+                for ((pkgIdx, targetPackage) in targetPackages.withIndex()) {
+                    val effectivePrefix = if (totalApps == 1 && !labelPrefix.isNullOrBlank()) {
+                        labelPrefix
+                    } else {
+                        defaultLabel(targetPackage)
+                    }
 
-                val ticket = dev.cloneforge.app.security.LicenseManager
-                    .requestForgeTicket(applicationContext, targetPackage, cloneCount)
-                if (!ticket.ok) {
-                    val err = ticket.errorMessage.ifEmpty { "Server license verification failed" }
-                    CloneBus.post(
-                        CloneBus.CloneProgressEvent(
-                            targetPackage = targetPackage,
-                            labelPrefix = effectivePrefix,
-                            cloneIndex = 1,
-                            totalClones = cloneCount,
-                            percent = -1,
-                            message = err,
-                            finished = true,
-                            success = false,
-                            mutatedPackage = null,
-                            sessionId = -1
-                        )
-                    )
-                    continue
-                }
-
-                for (index in 1..cloneCount) {
-                    val serverProfileJson = ticket.profilesJson.getOrNull(index - 1)
-                    runCatching {
-                        buildOneClone(
-                            history = history,
-                            targetPackage = targetPackage,
-                            labelPrefix = effectivePrefix,
-                            index = index,
-                            cloneCount = cloneCount,
-                            appIndex = pkgIdx + 1,
-                            totalApps = totalApps,
-                            addNumberName = addNumberName,
-                            addNumberIcon = addNumberIcon,
-                            hueEnabled = hueEnabled,
-                            rootInstall = rootInstall,
-                            shizukuInstall = shizukuInstall,
-                            silent = silent,
-                            serverProfileJson = serverProfileJson
-                        )
-                    }.onFailure { t ->
-                        Log.e(TAG, "clone #$index of $targetPackage crashed", t)
+                    val ticket = dev.cloneforge.app.security.LicenseManager
+                        .requestForgeTicket(applicationContext, targetPackage, cloneCount)
+                    if (!ticket.ok) {
+                        val err = ticket.errorMessage.ifEmpty { "Server license verification failed" }
                         CloneBus.post(
                             CloneBus.CloneProgressEvent(
                                 targetPackage = targetPackage,
                                 labelPrefix = effectivePrefix,
-                                cloneIndex = index,
+                                cloneIndex = 1,
                                 totalClones = cloneCount,
                                 percent = -1,
-                                message = t.message ?: getString(R.string.notif_install_failed_generic),
+                                message = err,
                                 finished = true,
                                 success = false,
                                 mutatedPackage = null,
                                 sessionId = -1
                             )
                         )
+                        continue
+                    }
+
+                    val indices = allocateCloneIndices(targetPackage, cloneCount, history)
+                    for ((stepPos, actualIndex) in indices.withIndex()) {
+                        val stepNum = stepPos + 1
+                        val serverProfileJson = ticket.profilesJson.getOrNull(stepPos)
+                        runCatching {
+                            buildOneClone(
+                                history = history,
+                                targetPackage = targetPackage,
+                                labelPrefix = effectivePrefix,
+                                index = actualIndex,
+                                stepNum = stepNum,
+                                cloneCount = cloneCount,
+                                appIndex = pkgIdx + 1,
+                                totalApps = totalApps,
+                                addNumberName = addNumberName,
+                                addNumberIcon = addNumberIcon,
+                                hueEnabled = hueEnabled,
+                                rootInstall = rootInstall,
+                                shizukuInstall = shizukuInstall,
+                                silent = silent,
+                                serverProfileJson = serverProfileJson
+                            )
+                        }.onFailure { t ->
+                            Log.e(TAG, "clone #$actualIndex of $targetPackage crashed", t)
+                            CloneBus.post(
+                                CloneBus.CloneProgressEvent(
+                                    targetPackage = targetPackage,
+                                    labelPrefix = effectivePrefix,
+                                    cloneIndex = actualIndex,
+                                    totalClones = cloneCount,
+                                    percent = -1,
+                                    message = t.message ?: getString(R.string.notif_install_failed_generic),
+                                    finished = true,
+                                    success = false,
+                                    mutatedPackage = null,
+                                    sessionId = -1
+                                )
+                            )
+                        }
                     }
                 }
             }
@@ -162,11 +170,44 @@ class CloneService : LifecycleService() {
         }
     }
 
+    private fun allocateCloneIndices(
+        targetPackage: String,
+        count: Int,
+        history: CloneHistoryStore
+    ): List<Int> {
+        val usedIndices = HashSet<Int>()
+        val pkgRegex = Regex("^" + Regex.escape(targetPackage) + "\\.cf(\\d+)$")
+        runCatching {
+            packageManager.getInstalledPackages(0).forEach { info ->
+                pkgRegex.matchEntire(info.packageName)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let {
+                    usedIndices.add(it)
+                }
+            }
+        }
+        val suffixRegex = Regex("\\.cf(\\d+)$")
+        history.clonesOf(targetPackage).forEach { entry ->
+            suffixRegex.find(entry.clonePackage)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let {
+                usedIndices.add(it)
+            }
+        }
+        val result = ArrayList<Int>(count)
+        var candidate = 1
+        while (result.size < count) {
+            if (!usedIndices.contains(candidate)) {
+                result.add(candidate)
+                usedIndices.add(candidate)
+            }
+            candidate++
+        }
+        return result
+    }
+
     private suspend fun buildOneClone(
         history: CloneHistoryStore,
         targetPackage: String,
         labelPrefix: String,
         index: Int,
+        stepNum: Int,
         cloneCount: Int,
         appIndex: Int,
         totalApps: Int,
@@ -198,7 +239,7 @@ class CloneService : LifecycleService() {
                 mutatedPackage = null,
                 sessionId = -1
             ))
-            updateProgressNotification(pct, contentLabel, message, index, cloneCount, appIndex, totalApps)
+            updateProgressNotification(pct, contentLabel, message, stepNum, cloneCount, appIndex, totalApps)
         }
 
         CloneBus.post(CloneBus.CloneProgressEvent(
