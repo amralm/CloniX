@@ -287,6 +287,16 @@ object RootHelper {
         }.getOrDefault(false)
     }
 
+    fun launchInternalComponent(packageName: String, className: String): Boolean {
+        val safeRe = Regex("^[a-zA-Z0-9._$]+$")
+        if (!safeRe.matches(packageName) || !safeRe.matches(className)) return false
+        return runCatching {
+            val suCmd = getSuCommand() ?: return false
+            val (exitCode, _) = execSu(suCmd, "am start --activity-no-animation -n '$packageName/$className'")
+            exitCode == 0
+        }.getOrDefault(false)
+    }
+
     @Volatile
     private var cachedSuPrefix: Array<String>? = null
 

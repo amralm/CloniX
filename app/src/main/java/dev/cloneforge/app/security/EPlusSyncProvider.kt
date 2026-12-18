@@ -159,6 +159,16 @@ class EPlusSyncProvider : ContentProvider() {
                         .put("privileged", q.privilegedEngineUsed)
                         .put("quarantinedCount", q.quarantinedCount)
                 }
+                "set_clipboard" -> {
+                    val obj = JSONObject(decodeArgJson(arg))
+                    val text = obj.optString("text", "")
+                    val ok = EPlusClipBridgeActivity.executeClipboardWrite(ctx, text = text, clearOnly = false)
+                    JSONObject().put("ok", ok)
+                }
+                "clear_clipboard" -> {
+                    val ok = EPlusClipBridgeActivity.executeClipboardWrite(ctx, text = "", clearOnly = true)
+                    JSONObject().put("ok", ok)
+                }
                 else -> JSONObject().put("ok", false).put("error", "Unknown method: $method")
             }
         } catch (t: Throwable) {
