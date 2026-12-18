@@ -127,7 +127,9 @@ object RootHelper {
             val suCmd = getSuCommand() ?: return null
             val (exitCode, output) = execSu(
                 suCmd,
-                "cat '/data/user/0/$packageName/files/.cf_identity.json' 2>/dev/null || cat '/data/data/$packageName/files/.cf_identity.json' 2>/dev/null"
+                "cat '/data_mirror/data_ce/null/0/$packageName/files/.cf_identity.json' 2>/dev/null || " +
+                "cat '/data/user/0/$packageName/files/.cf_identity.json' 2>/dev/null || " +
+                "cat '/data/data/$packageName/files/.cf_identity.json' 2>/dev/null"
             )
             if (exitCode == 0 && output.trim().startsWith("{")) output.trim() else null
         }.getOrNull()
@@ -143,6 +145,7 @@ object RootHelper {
             val suCmd = getSuCommand() ?: return null
             val (exitCode, output) = execSu(
                 suCmd,
+                "cat '/data_mirror/data_ce/null/0/$packageName/shared_prefs/com.microsoft.oneauth.accounts.xml' 2>/dev/null || " +
                 "cat '/data/user/0/$packageName/shared_prefs/com.microsoft.oneauth.accounts.xml' 2>/dev/null || " +
                 "cat '/data/data/$packageName/shared_prefs/com.microsoft.oneauth.accounts.xml' 2>/dev/null"
             )
@@ -284,19 +287,38 @@ object RootHelper {
         }.getOrDefault(false)
     }
 
-    private fun getSuCommand(): String? {
-        val suBins = listOf("su", "/system/bin/su", "/system/xbin/su", "/data/adb/ap/bin/su")
+    @Volatile
+    private var cachedSuPrefix: Array<String>? = null
+
+    private fun resolveSuPrefix(): Array<String>? {
+        cachedSuPrefix?.let { return it }
+        val suBins = listOf("su", "/system/bin/su", "/system/xbin/su", "/data/adb/ksu/bin/su", "/data/adb/ap/bin/su")
         for (bin in suBins) {
             try {
+                val pm = Runtime.getRuntime().exec(arrayOf(bin, "--mount-master", "-c", "id"))
+                if (pm.waitFor() == 0) {
+                    val arr = arrayOf(bin, "--mount-master", "-c")
+                    cachedSuPrefix = arr
+                    return arr
+                }
+            } catch (_: Exception) {}
+            try {
                 val p = Runtime.getRuntime().exec(arrayOf(bin, "-c", "id"))
-                if (p.waitFor() == 0) return bin
+                if (p.waitFor() == 0) {
+                    val arr = arrayOf(bin, "-c")
+                    cachedSuPrefix = arr
+                    return arr
+                }
             } catch (_: Exception) {}
         }
         return null
     }
 
+    private fun getSuCommand(): String? = resolveSuPrefix()?.firstOrNull()
+
     private fun execSu(suBin: String, shellCmd: String): Pair<Int, String> {
-        val process = Runtime.getRuntime().exec(arrayOf(suBin, "-c", shellCmd))
+        val prefix = resolveSuPrefix() ?: arrayOf(suBin, "-c")
+        val process = Runtime.getRuntime().exec(prefix + shellCmd)
         val output = process.inputStream.bufferedReader().readText() +
                 process.errorStream.bufferedReader().readText()
         val exitCode = process.waitFor()
