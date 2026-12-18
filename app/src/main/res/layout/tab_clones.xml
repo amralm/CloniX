@@ -15,37 +15,76 @@
         android:paddingTop="12dp"
         android:paddingBottom="8dp">
 
-        <TextView
-            android:id="@+id/tv_clones_header"
+        <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="Installed Clones"
-            android:textAppearance="?attr/textAppearanceTitleMedium" />
+            android:orientation="vertical">
 
-        <TextView
-            android:id="@+id/tv_clones_count_badge"
+            <TextView
+                android:id="@+id/tv_clones_header"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/title_your_clones"
+                android:textAppearance="?attr/textAppearanceTitleMedium" />
+
+            <TextView
+                android:id="@+id/tv_clones_count_badge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:alpha="0.7"
+                android:textAppearance="?attr/textAppearanceBodySmall" />
+        </LinearLayout>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_clones_sync_accounts"
+            style="@style/Widget.Material3.Button.TonalButton"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:alpha="0.7"
-            android:textAppearance="?attr/textAppearanceBodyMedium" />
+            android:layout_height="36dp"
+            android:insetLeft="0dp"
+            android:insetTop="0dp"
+            android:insetRight="0dp"
+            android:insetBottom="0dp"
+            android:paddingHorizontal="10dp"
+            android:text="مزامنة"
+            android:textSize="11sp"
+            app:cornerRadius="18dp"
+            app:icon="@drawable/ic_sync_modern"
+            app:iconSize="15dp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_clones_quarantine_all"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginStart="6dp"
+            android:insetLeft="0dp"
+            android:insetTop="0dp"
+            android:insetRight="0dp"
+            android:insetBottom="0dp"
+            android:paddingHorizontal="10dp"
+            android:text="عزل الكل"
+            android:textSize="11sp"
+            app:cornerRadius="18dp"
+            app:icon="@drawable/ic_shield_lock"
+            app:iconSize="15dp" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_clones_select_mode"
             style="@style/Widget.Material3.Button.TonalButton"
             android:layout_width="wrap_content"
             android:layout_height="36dp"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="6dp"
             android:insetLeft="0dp"
             android:insetTop="0dp"
             android:insetRight="0dp"
             android:insetBottom="0dp"
             android:paddingHorizontal="10dp"
             android:text="@string/action_select"
-            android:textSize="12sp"
+            android:textSize="11sp"
             app:cornerRadius="18dp"
             app:icon="@drawable/ic_checklist"
-            app:iconSize="16dp" />
+            app:iconSize="15dp" />
     </LinearLayout>
 
     <com.google.android.material.card.MaterialCardView

@@ -127,10 +127,66 @@ object RootHelper {
             val suCmd = getSuCommand() ?: return null
             val (exitCode, output) = execSu(
                 suCmd,
-                "cat '/data/data/$packageName/files/.cf_identity.json' 2>/dev/null"
+                "cat '/data/user/0/$packageName/files/.cf_identity.json' 2>/dev/null || cat '/data/data/$packageName/files/.cf_identity.json' 2>/dev/null"
             )
             if (exitCode == 0 && output.trim().startsWith("{")) output.trim() else null
         }.getOrNull()
+    }
+
+    /**
+     * Reads the signed-in Microsoft / OneAuth email inside a Bing clone completely OFFLINE
+     * (zero app launches, zero network requests, zero shared-IP telemetry).
+     */
+    fun readCloneSignedInEmail(packageName: String): String? {
+        if (!isValidPkg(packageName)) return null
+        return runCatching {
+            val suCmd = getSuCommand() ?: return null
+            val (exitCode, output) = execSu(
+                suCmd,
+                "cat '/data/user/0/$packageName/shared_prefs/com.microsoft.oneauth.accounts.xml' 2>/dev/null || " +
+                "cat '/data/data/$packageName/shared_prefs/com.microsoft.oneauth.accounts.xml' 2>/dev/null"
+            )
+            if (exitCode != 0 || output.isBlank()) return null
+            val emailRegex = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
+            emailRegex.find(output)?.value?.trim()?.lowercase()
+        }.getOrNull()
+    }
+
+    /**
+     * Force-stops a clone and locks its Android 14-16 AppOps background execution & wake-locks
+     * so Firebase / WorkManager / JobScheduler cannot leak packets while another clone is active.
+     */
+    fun quarantineCloneBackground(packageName: String, freezePackage: Boolean = false): Boolean {
+        if (!isValidPkg(packageName)) return false
+        return runCatching {
+            val suCmd = getSuCommand() ?: return false
+            val freezeCmd = if (freezePackage) "; pm disable-user --user 0 '$packageName' 2>/dev/null" else ""
+            val cmd = "am force-stop '$packageName'; " +
+                "cmd appops set '$packageName' RUN_IN_BACKGROUND ignore 2>/dev/null; " +
+                "cmd appops set '$packageName' RUN_ANY_IN_BACKGROUND ignore 2>/dev/null; " +
+                "cmd appops set '$packageName' WAKE_LOCK ignore 2>/dev/null; " +
+                "am set-standby-bucket '$packageName' restricted 2>/dev/null" +
+                freezeCmd
+            val (exitCode, _) = execSu(suCmd, cmd)
+            exitCode == 0
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Restores foreground & background execution permissions for the single active clone slot.
+     */
+    fun allowCloneForeground(packageName: String): Boolean {
+        if (!isValidPkg(packageName)) return false
+        return runCatching {
+            val suCmd = getSuCommand() ?: return false
+            val cmd = "pm enable '$packageName' 2>/dev/null; " +
+                "cmd appops set '$packageName' RUN_IN_BACKGROUND allow 2>/dev/null; " +
+                "cmd appops set '$packageName' RUN_ANY_IN_BACKGROUND allow 2>/dev/null; " +
+                "cmd appops set '$packageName' WAKE_LOCK allow 2>/dev/null; " +
+                "am set-standby-bucket '$packageName' active 2>/dev/null"
+            val (exitCode, _) = execSu(suCmd, cmd)
+            exitCode == 0
+        }.getOrDefault(false)
     }
 
     fun rotateCloneIdentity(packageName: String): Boolean {

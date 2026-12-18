@@ -1,6 +1,8 @@
 package dev.cloneforge.app
 
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.view.LayoutInflater
 import android.view.View
@@ -26,7 +28,8 @@ class CloneAdapter(
     private val onInstallClick: (CloneHistoryStore.CloneEntry) -> Unit,
     private val onUninstallClick: (CloneHistoryStore.CloneEntry) -> Unit,
     private val onSelectionChanged: (selectedCount: Int) -> Unit,
-    private val onCardClick: ((CloneHistoryStore.CloneEntry) -> Unit)? = null
+    private val onCardClick: ((CloneHistoryStore.CloneEntry) -> Unit)? = null,
+    private val onBindAccountClick: ((CloneHistoryStore.CloneEntry) -> Unit)? = null
 ) : ListAdapter<CloneItem, CloneAdapter.CloneViewHolder>(Diff) {
 
     val selectedClonePackages = LinkedHashSet<String>()
@@ -92,7 +95,7 @@ class CloneAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): CloneViewHolder {
         val view = LayoutInflater.from(parent.context).inflate(R.layout.item_clone, parent, false)
-        return CloneViewHolder(view, onOpenClick, onInstallClick, onUninstallClick, onCardClick)
+        return CloneViewHolder(view, onOpenClick, onInstallClick, onUninstallClick, onCardClick, onBindAccountClick)
     }
 
     override fun onBindViewHolder(holder: CloneViewHolder, position: Int) {
@@ -115,13 +118,18 @@ class CloneAdapter(
         private val onOpenClick: (CloneHistoryStore.CloneEntry) -> Unit,
         private val onInstallClick: (CloneHistoryStore.CloneEntry) -> Unit,
         private val onUninstallClick: (CloneHistoryStore.CloneEntry) -> Unit,
-        private val onCardClick: ((CloneHistoryStore.CloneEntry) -> Unit)?
+        private val onCardClick: ((CloneHistoryStore.CloneEntry) -> Unit)?,
+        private val onBindAccountClick: ((CloneHistoryStore.CloneEntry) -> Unit)?
     ) : RecyclerView.ViewHolder(itemView) {
         private val cardView: MaterialCardView = itemView.findViewById(R.id.card_clone_item)
         private val checkBox: MaterialCheckBox = itemView.findViewById(R.id.cb_clone_select)
         private val iconView: ImageView = itemView.findViewById(R.id.iv_clone_icon)
         private val labelView: TextView = itemView.findViewById(R.id.tv_clone_label)
         private val pkgView: TextView = itemView.findViewById(R.id.tv_clone_package)
+        private val accountChipView: View = itemView.findViewById(R.id.ll_clone_account_chip)
+        private val accountIconView: ImageView = itemView.findViewById(R.id.iv_clone_account_icon)
+        private val accountBadgeView: TextView = itemView.findViewById(R.id.tv_clone_account_badge)
+        private val isolationBadgeView: TextView = itemView.findViewById(R.id.tv_clone_isolation_badge)
         private val launchBtn: MaterialButton = itemView.findViewById(R.id.btn_clone_launch)
         private val installBtn: MaterialButton = itemView.findViewById(R.id.btn_clone_install)
         private val uninstallBtn: MaterialButton = itemView.findViewById(R.id.btn_clone_uninstall)
@@ -137,6 +145,43 @@ class CloneAdapter(
             val isInstalled = item.isInstalled
             labelView.text = entry.cloneLabel
             pkgView.text = entry.clonePackage
+
+            val primaryColor = ContextCompat.getColor(itemView.context, R.color.cf_primary)
+            if (entry.boundEmail.isNotBlank()) {
+                val batchTag = if (entry.batchNumber > 0) " · باتش ${entry.batchNumber}" else ""
+                accountBadgeView.text = "${entry.boundEmail}$batchTag"
+                accountBadgeView.setTextColor(primaryColor)
+                accountIconView.imageTintList = ColorStateList.valueOf(primaryColor)
+                accountBadgeView.alpha = 1.0f
+            } else {
+                accountBadgeView.text = "اضغط لربط حساب من البوت"
+                accountBadgeView.setTextColor(Color.GRAY)
+                accountIconView.imageTintList = ColorStateList.valueOf(Color.GRAY)
+                accountBadgeView.alpha = 0.85f
+            }
+
+            accountChipView.setOnClickListener {
+                if (isSelectionMode) {
+                    onToggleSelection(entry.clonePackage)
+                } else {
+                    onBindAccountClick?.invoke(entry)
+                }
+            }
+
+            val statusLabel = when {
+                !isInstalled -> "غير مثبت حالياً"
+                entry.isQuarantined -> "معزول بالخلفية"
+                else -> "جاهز للتشغيل"
+            }
+            val modelPrefix = entry.deviceModelSummary.takeIf { it.isNotBlank() }?.let { "$it · " }.orEmpty()
+            isolationBadgeView.text = "$modelPrefix$statusLabel"
+            isolationBadgeView.setTextColor(
+                when {
+                    !isInstalled -> Color.GRAY
+                    entry.isQuarantined -> Color.parseColor("#22C55E")
+                    else -> primaryColor
+                }
+            )
 
             val pm = itemView.context.packageManager
 

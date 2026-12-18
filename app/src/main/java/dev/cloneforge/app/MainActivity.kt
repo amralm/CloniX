@@ -14,6 +14,7 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.util.Log
 import android.view.View
+import android.widget.ArrayAdapter
 import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -37,7 +38,10 @@ import com.google.android.material.chip.ChipGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.snackbar.Snackbar
+import com.google.android.material.textfield.MaterialAutoCompleteTextView
 import com.google.android.material.textfield.TextInputEditText
+import dev.cloneforge.app.security.CloneIsolationGuard
+import dev.cloneforge.app.security.CloudAccountsStore
 import dev.cloneforge.app.security.LicenseManager
 import dev.cloneforge.patcher.installer.RootHelper
 import dev.cloneforge.patcher.installer.ShizukuInstaller
@@ -71,7 +75,9 @@ class MainActivity : AppCompatActivity() {
         val hueEnabled: Boolean,
         val rootInstall: Boolean,
         val shizukuInstall: Boolean,
-        val silent: Boolean
+        val silent: Boolean,
+        val boundEmails: List<String> = emptyList(),
+        val boundBatches: List<Int> = emptyList()
     )
 
     private val history by lazy { CloneHistoryStore(this) }
@@ -106,6 +112,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cloneEmptyView: View
     private lateinit var cloneCountBadge: TextView
     private lateinit var btnEmptyBrowseApps: MaterialButton
+    private lateinit var btnClonesSyncAccounts: MaterialButton
+    private lateinit var btnClonesQuarantineAll: MaterialButton
     private lateinit var btnClonesSelectMode: MaterialButton
     private lateinit var cardClonesSelectionBar: View
     private lateinit var btnClonesSelectionClose: View
@@ -188,6 +196,14 @@ class MainActivity : AppCompatActivity() {
         loadInstalledApps()
         collectCloneBus()
         startLicenseHeartbeat()
+        lifecycleScope.launch(Dispatchers.IO) {
+            CloudAccountsStore.discoverInstalledClonesOffline(applicationContext)
+            withContext(Dispatchers.Main) {
+                if (!isFinishing && !isDestroyed) {
+                    renderClones()
+                }
+            }
+        }
         Shizuku.addBinderReceivedListenerSticky(shizukuBinderReceivedListener)
         Shizuku.addBinderDeadListener(shizukuBinderDeadListener)
         Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
@@ -244,6 +260,8 @@ class MainActivity : AppCompatActivity() {
         cloneEmptyView = tabClonesView.findViewById(R.id.ll_clones_empty)
         cloneCountBadge = tabClonesView.findViewById(R.id.tv_clones_count_badge)
         btnEmptyBrowseApps = tabClonesView.findViewById(R.id.btn_empty_browse_apps)
+        btnClonesSyncAccounts = tabClonesView.findViewById(R.id.btn_clones_sync_accounts)
+        btnClonesQuarantineAll = tabClonesView.findViewById(R.id.btn_clones_quarantine_all)
         btnClonesSelectMode = tabClonesView.findViewById(R.id.btn_clones_select_mode)
         cardClonesSelectionBar = tabClonesView.findViewById(R.id.card_clones_selection_bar)
         btnClonesSelectionClose = tabClonesView.findViewById(R.id.btn_clones_selection_close)
@@ -385,13 +403,43 @@ class MainActivity : AppCompatActivity() {
             onInstallClick = ::installCloneApk,
             onUninstallClick = ::confirmUninstall,
             onSelectionChanged = ::onClonesSelectionChanged,
-            onCardClick = ::showCloneControlCenter
+            onCardClick = ::showCloneControlCenter,
+            onBindAccountClick = ::showBindAccountDialog
         )
         cloneRecycler.layoutManager = LinearLayoutManager(this)
         cloneRecycler.adapter = cloneAdapter
 
         btnEmptyBrowseApps.setOnClickListener {
             bottomNav.selectedItemId = R.id.nav_apps
+        }
+
+        btnClonesSyncAccounts.setOnClickListener {
+            btnClonesSyncAccounts.isEnabled = false
+            lifecycleScope.launch(Dispatchers.IO) {
+                val outcome = CloudAccountsStore.syncFromCloudAndDevice(applicationContext)
+                withContext(Dispatchers.Main) {
+                    btnClonesSyncAccounts.isEnabled = true
+                    renderClones()
+                    Toast.makeText(this@MainActivity, outcome.sourceSummary, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        btnClonesQuarantineAll.setOnClickListener {
+            btnClonesQuarantineAll.isEnabled = false
+            lifecycleScope.launch(Dispatchers.IO) {
+                val q = CloneIsolationGuard.quarantineAll(applicationContext, freezeOnRoot = false)
+                withContext(Dispatchers.Main) {
+                    btnClonesQuarantineAll.isEnabled = true
+                    renderClones()
+                    val msg = if (q.privilegedEngineUsed) {
+                        "تم إيقاف وعزل جميع النسخ بالخلفية (${q.quarantinedCount})"
+                    } else {
+                        "يتطلب العزل الكامل صلاحية الروت أو شيزوكو"
+                    }
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
         }
 
         btnClonesSelectMode.setOnClickListener {
@@ -427,6 +475,8 @@ class MainActivity : AppCompatActivity() {
         if (cloneAdapter.isSelectionMode) {
             cardClonesSelectionBar.isVisible = true
             btnClonesSelectMode.isVisible = false
+            btnClonesSyncAccounts.isVisible = false
+            btnClonesQuarantineAll.isVisible = false
             tvClonesSelectionCount.text = getString(R.string.selected_count_format, count)
             val total = cloneAdapter.itemCount
             btnClonesSelectAll.text = if (count == total && total > 0) {
@@ -450,6 +500,8 @@ class MainActivity : AppCompatActivity() {
         } else {
             cardClonesSelectionBar.isVisible = false
             btnClonesSelectMode.isVisible = true
+            btnClonesSyncAccounts.isVisible = true
+            btnClonesQuarantineAll.isVisible = true
         }
     }
 
@@ -457,6 +509,8 @@ class MainActivity : AppCompatActivity() {
         cloneAdapter.setSelectionMode(false)
         cardClonesSelectionBar.isVisible = false
         btnClonesSelectMode.isVisible = true
+        btnClonesSyncAccounts.isVisible = true
+        btnClonesQuarantineAll.isVisible = true
     }
 
     private fun batchInstallSelectedClones() {
@@ -923,7 +977,12 @@ class MainActivity : AppCompatActivity() {
         cloneEmptyView.isVisible = items.isEmpty()
         cloneRecycler.isVisible = items.isNotEmpty()
         val installedCount = items.count { it.isInstalled }
-        cloneCountBadge.text = "$installedCount installed"
+        val boundCount = items.count { it.entry.boundEmail.isNotBlank() }
+        cloneCountBadge.text = if (boundCount > 0) {
+            "$installedCount مثبتة · $boundCount مربوطة بحساب"
+        } else {
+            "$installedCount مثبتة"
+        }
     }
 
     private fun openClone(entry: CloneHistoryStore.CloneEntry) {
@@ -931,13 +990,169 @@ class MainActivity : AppCompatActivity() {
             kickToActivation("يرجى تأكيد صلاحية المفتاح أولاً")
             return
         }
-        val launch = packageManager.getLaunchIntentForPackage(entry.clonePackage)
-        if (launch != null) {
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            startActivity(launch)
-        } else {
-            Toast.makeText(this, R.string.toast_clone_not_installed, Toast.LENGTH_SHORT).show()
-            renderClones()
+        lifecycleScope.launch(Dispatchers.IO) {
+            CloneIsolationGuard.activateExclusive(
+                context = applicationContext,
+                targetClonePackage = entry.clonePackage,
+                freezeSiblingsOnRoot = false
+            )
+            withContext(Dispatchers.Main) {
+                renderClones()
+                val launch = packageManager.getLaunchIntentForPackage(entry.clonePackage)
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(launch)
+                } else {
+                    Toast.makeText(this@MainActivity, R.string.toast_clone_not_installed, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun openBingQrMode(entry: CloneHistoryStore.CloneEntry) {
+        if (!LicenseManager.hasActiveInMemoryLease()) {
+            kickToActivation("يرجى تأكيد صلاحية المفتاح أولاً")
+            return
+        }
+        lifecycleScope.launch(Dispatchers.IO) {
+            CloneIsolationGuard.activateExclusive(
+                context = applicationContext,
+                targetClonePackage = entry.clonePackage,
+                freezeSiblingsOnRoot = false
+            )
+            withContext(Dispatchers.Main) {
+                renderClones()
+                val qrIntent = Intent(Intent.ACTION_VIEW, Uri.parse("bing://qrcode")).apply {
+                    setPackage(entry.clonePackage)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val launched = runCatching {
+                    startActivity(qrIntent)
+                    true
+                }.getOrDefault(false)
+                if (!launched) {
+                    openClone(entry)
+                }
+            }
+        }
+    }
+
+    private fun quarantineSingleCloneUi(entry: CloneHistoryStore.CloneEntry) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val ok = when {
+                RootHelper.isRootAvailable() -> RootHelper.quarantineCloneBackground(entry.clonePackage, false)
+                ShizukuInstaller.isShizukuPermissionGranted() -> ShizukuInstaller.quarantineCloneBackground(entry.clonePackage)
+                else -> false
+            }
+            if (ok) {
+                history.updateCloneMetadata(clonePackage = entry.clonePackage, isQuarantined = true)
+            }
+            withContext(Dispatchers.Main) {
+                renderClones()
+                Toast.makeText(
+                    this@MainActivity,
+                    if (ok) "تم إيقاف وعزل ${entry.cloneLabel} بالخلفية" else "تعذر العزل (يتطلب روت أو شيزوكو)",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    private fun showBindAccountDialog(entry: CloneHistoryStore.CloneEntry) {
+        val accounts = CloudAccountsStore.getOrderedAccounts(this)
+        val labels = ArrayList<String>(accounts.size + 2)
+        labels.add("بدون ربط حساب (إلغاء الربط)")
+        labels.add("إدخال بريد إلكتروني يدوياً...")
+
+        var preselectedIdx = if (entry.boundEmail.isBlank()) 0 else -1
+        for ((idx, acct) in accounts.withIndex()) {
+            val batchTag = if (acct.batchNumber > 0) " [باتش ${acct.batchNumber}]" else ""
+            val existingOwner = history.findByEmail(acct.email, entry.originalPackage)
+            val label = when {
+                acct.email.equals(entry.boundEmail, ignoreCase = true) -> {
+                    preselectedIdx = idx + 2
+                    "✓ ${acct.email}$batchTag"
+                }
+                existingOwner != null -> "${acct.email}$batchTag (مرتبط بـ ${existingOwner.cloneLabel})"
+                else -> "${acct.email}$batchTag"
+            }
+            labels.add(label)
+        }
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle("ربط حساب البوت — ${entry.cloneLabel}")
+            .setSingleChoiceItems(labels.toTypedArray(), preselectedIdx) { dlg, which ->
+                dlg.dismiss()
+                when (which) {
+                    0 -> {
+                        history.updateCloneMetadata(entry.clonePackage, boundEmail = "", batchNumber = 0)
+                        pushBindingsInBackground()
+                        renderClones()
+                        Toast.makeText(this, "تم إلغاء ربط الحساب من ${entry.cloneLabel}", Toast.LENGTH_SHORT).show()
+                    }
+                    1 -> promptManualEmailForClone(entry)
+                    else -> {
+                        val picked = accounts.getOrNull(which - 2) ?: return@setSingleChoiceItems
+                        history.updateCloneMetadata(
+                            clonePackage = entry.clonePackage,
+                            boundEmail = picked.email,
+                            batchNumber = picked.batchNumber
+                        )
+                        pushBindingsInBackground()
+                        renderClones()
+                        Toast.makeText(this, "تم ربط ${entry.cloneLabel} بحساب ${picked.email}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            .setNeutralButton("مزامنة الحسابات") { _, _ ->
+                lifecycleScope.launch(Dispatchers.IO) {
+                    val outcome = CloudAccountsStore.syncFromCloudAndDevice(applicationContext)
+                    withContext(Dispatchers.Main) {
+                        renderClones()
+                        Toast.makeText(this@MainActivity, outcome.sourceSummary, Toast.LENGTH_SHORT).show()
+                        showBindAccountDialog(history.findByClonePackage(entry.clonePackage) ?: entry)
+                    }
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun promptManualEmailForClone(entry: CloneHistoryStore.CloneEntry) {
+        val input = TextInputEditText(this).apply {
+            hint = "example@outlook.com"
+            setText(entry.boundEmail)
+            inputType = android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("البريد الإلكتروني لـ ${entry.cloneLabel}")
+            .setView(input)
+            .setPositiveButton("حفظ") { _, _ ->
+                val email = input.text?.toString()?.trim()?.lowercase().orEmpty()
+                if (email.isNotEmpty() && !email.contains("@")) {
+                    Toast.makeText(this, "يرجى إدخال بريد إلكتروني صحيح", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                val matchAcct = CloudAccountsStore.getOrderedAccounts(this)
+                    .firstOrNull { it.email.equals(email, ignoreCase = true) }
+                history.updateCloneMetadata(
+                    clonePackage = entry.clonePackage,
+                    boundEmail = email,
+                    batchNumber = matchAcct?.batchNumber ?: 0
+                )
+                pushBindingsInBackground()
+                renderClones()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun pushBindingsInBackground() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching {
+                val arr = CloudAccountsStore.buildBindingsJsonArray(applicationContext, history)
+                LicenseManager.pushCloudBindings(applicationContext, arr)
+            }
         }
     }
 
@@ -946,25 +1161,31 @@ class MainActivity : AppCompatActivity() {
             val frozen = RootHelper.isCloneFrozen(entry.clonePackage)
             withContext(Dispatchers.Main) {
                 val options = arrayOf(
-                    "Open Clone",
-                    "Inspect Device Identity",
-                    "New Identity (Rotate & Reset)",
-                    if (frozen) "Unfreeze Clone" else "Freeze Clone",
-                    "Set Per-Clone Proxy (host:port)",
-                    "Backup Clone Session",
-                    "Restore Clone Session"
+                    "تشغيل النسخة (مع عزل باقي النسخ)",
+                    "ربط أو تغيير حساب البوت",
+                    "فتح التحقق السريع (Bing QR)",
+                    "إيقاف وعزل النسخة بالخلفية",
+                    if (frozen) "فك التجميد الكامل للنسخة" else "تجميد النسخة بالكامل",
+                    "عرض مواصفات الهاتف المعزولة",
+                    "توليد هاتف جديد للنسخة",
+                    "تعيين بروكسي خاص للنسخة",
+                    "نسخ احتياطي لبيانات النسخة",
+                    "استعادة بيانات النسخة"
                 )
                 MaterialAlertDialogBuilder(this@MainActivity)
-                    .setTitle("${entry.cloneLabel} (Root Control)")
+                    .setTitle(entry.cloneLabel)
                     .setItems(options) { _, which ->
                         when (which) {
                             0 -> openClone(entry)
-                            1 -> inspectCloneIdentity(entry)
-                            2 -> rotateCloneIdentityUi(entry)
-                            3 -> toggleFreezeCloneUi(entry, !frozen)
-                            4 -> promptCloneProxyUi(entry)
-                            5 -> backupCloneUi(entry)
-                            6 -> restoreCloneUi(entry)
+                            1 -> showBindAccountDialog(entry)
+                            2 -> openBingQrMode(entry)
+                            3 -> quarantineSingleCloneUi(entry)
+                            4 -> toggleFreezeCloneUi(entry, !frozen)
+                            5 -> inspectCloneIdentity(entry)
+                            6 -> rotateCloneIdentityUi(entry)
+                            7 -> promptCloneProxyUi(entry)
+                            8 -> backupCloneUi(entry)
+                            9 -> restoreCloneUi(entry)
                         }
                     }
                     .show()
@@ -1229,8 +1450,158 @@ class MainActivity : AppCompatActivity() {
         val rootSwitch = sheet.findViewById<MaterialSwitch>(R.id.switch_root)
         val startBtn = sheet.findViewById<MaterialButton>(R.id.btn_start_clone)
 
+        val btnSheetSync = sheet.findViewById<MaterialButton>(R.id.btn_sheet_sync_accounts)
+        val tvAccountSyncHint = sheet.findViewById<TextView>(R.id.tv_account_sync_hint)
+        val tilAccountPicker = sheet.findViewById<View>(R.id.til_account_picker)
+        val actvAccountPicker = sheet.findViewById<MaterialAutoCompleteTextView>(R.id.actv_account_picker)
+        val tilManualEmail = sheet.findViewById<View>(R.id.til_manual_email)
+        val editManualEmail = sheet.findViewById<TextInputEditText>(R.id.edit_manual_email)
+        val llMultiAccountBox = sheet.findViewById<View>(R.id.ll_multi_account_box)
+        val switchAutoBindMulti = sheet.findViewById<MaterialSwitch>(R.id.switch_auto_bind_multi)
+        val tvMultiAccountPreview = sheet.findViewById<TextView>(R.id.tv_multi_account_preview)
+
         title.text = getString(R.string.sheet_title_arg, app.label)
         prefixInput.setText(app.label)
+
+        data class PickerChoice(
+            val display: String,
+            val email: String?,
+            val batchNumber: Int,
+            val isManual: Boolean = false
+        )
+
+        var pickerChoices: List<PickerChoice> = emptyList()
+        var selectedChoiceIndex = 0
+        val isMicrosoftTarget = app.packageName.startsWith("com.microsoft.")
+
+        fun getCount(): Int = editCount.text?.toString()?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+
+        fun refreshMultiAccountPreview(cloneCount: Int) {
+            val unbound = CloudAccountsStore.getAvailableUnboundAccounts(this, app.packageName, history)
+            if (!switchAutoBindMulti.isChecked) {
+                tvMultiAccountPreview.text = "سيتم إنشاء $cloneCount نسخ بدون ربط حسابات تلقائياً (يمكنك ربطها لاحقاً من قائمة النسخ)."
+                return
+            }
+            if (unbound.isEmpty()) {
+                tvMultiAccountPreview.text = "لا توجد حسابات غير مربوطة حالياً — اضغط مزامنة أو اربطها لاحقاً."
+                return
+            }
+            val previewLimit = cloneCount.coerceAtMost(5)
+            val sb = StringBuilder()
+            for (i in 0 until previewLimit) {
+                val acct = unbound.getOrNull(i)
+                if (acct != null) {
+                    val bTag = if (acct.batchNumber > 0) " (باتش ${acct.batchNumber})" else ""
+                    sb.append("#${i + 1} ← ${acct.email}$bTag")
+                } else {
+                    sb.append("#${i + 1} ← بدون ربط (حسابات غير كافية)")
+                }
+                if (i < previewLimit - 1) sb.append('\n')
+            }
+            if (cloneCount > previewLimit) {
+                val remainingAssigned = (unbound.size - previewLimit).coerceAtLeast(0).coerceAtMost(cloneCount - previewLimit)
+                sb.append("\n… وباقي ${cloneCount - previewLimit} نسخ ($remainingAssigned بحسابات متاحة)")
+            }
+            tvMultiAccountPreview.text = sb.toString()
+        }
+
+        fun updateAccountUiForCount(count: Int) {
+            if (count <= 1) {
+                tilAccountPicker.isVisible = true
+                llMultiAccountBox.isVisible = false
+                val currentChoice = pickerChoices.getOrNull(selectedChoiceIndex)
+                tilManualEmail.isVisible = currentChoice?.isManual == true
+            } else {
+                tilAccountPicker.isVisible = false
+                tilManualEmail.isVisible = false
+                llMultiAccountBox.isVisible = true
+                refreshMultiAccountPreview(count)
+            }
+        }
+
+        fun rebuildAccountDropdown(preserveSelection: Boolean) {
+            val previousEmail = if (preserveSelection) pickerChoices.getOrNull(selectedChoiceIndex)?.email else null
+            val previousManual = if (preserveSelection) (pickerChoices.getOrNull(selectedChoiceIndex)?.isManual == true) else false
+
+            val ordered = CloudAccountsStore.getOrderedAccounts(this)
+            val unboundEmails = CloudAccountsStore.getAvailableUnboundAccounts(this, app.packageName, history)
+                .map { it.email.lowercase() }
+                .toHashSet()
+
+            val list = ArrayList<PickerChoice>(ordered.size + 2)
+            list.add(PickerChoice("بدون ربط حساب (اختياري)", null, 0, false))
+            var firstUnboundIdx = -1
+            for (acct in ordered) {
+                val bTag = if (acct.batchNumber > 0) "[باتش ${acct.batchNumber}] " else ""
+                val owner = history.findByEmail(acct.email, app.packageName)
+                val suffix = if (owner != null) " (مربوط بـ ${owner.cloneLabel})" else ""
+                val idx = list.size
+                if (firstUnboundIdx == -1 && unboundEmails.contains(acct.email.lowercase())) {
+                    firstUnboundIdx = idx
+                }
+                list.add(PickerChoice("$bTag${acct.email}$suffix", acct.email, acct.batchNumber, false))
+            }
+            val manualIdx = list.size
+            list.add(PickerChoice("إدخال بريد إلكتروني يدوياً...", null, 0, true))
+            pickerChoices = list
+
+            val adapter = ArrayAdapter(
+                this,
+                android.R.layout.simple_dropdown_item_1line,
+                list.map { it.display }
+            )
+            actvAccountPicker.setAdapter(adapter)
+
+            selectedChoiceIndex = when {
+                previousManual -> manualIdx
+                !previousEmail.isNullOrBlank() -> list.indexOfFirst { it.email == previousEmail }.takeIf { it >= 0 } ?: 0
+                isMicrosoftTarget && firstUnboundIdx >= 0 -> firstUnboundIdx
+                else -> 0
+            }
+            actvAccountPicker.setText(list[selectedChoiceIndex].display, false)
+            tvAccountSyncHint.text = if (ordered.isNotEmpty()) {
+                "متزامن (${ordered.size} حساب — ${unboundEmails.size} متاح للربط المباشر)"
+            } else {
+                "اضغط مزامنة لجلب حساباتك من البوت أو السحابة"
+            }
+            updateAccountUiForCount(getCount())
+        }
+
+        actvAccountPicker.setOnItemClickListener { _, _, position, _ ->
+            selectedChoiceIndex = position
+            tilManualEmail.isVisible = pickerChoices.getOrNull(position)?.isManual == true
+        }
+
+        switchAutoBindMulti.setOnCheckedChangeListener { _, _ ->
+            refreshMultiAccountPreview(getCount())
+        }
+
+        btnSheetSync.setOnClickListener {
+            btnSheetSync.isEnabled = false
+            lifecycleScope.launch(Dispatchers.IO) {
+                val outcome = CloudAccountsStore.syncFromCloudAndDevice(applicationContext)
+                withContext(Dispatchers.Main) {
+                    if (!dialog.isShowing) return@withContext
+                    btnSheetSync.isEnabled = true
+                    rebuildAccountDropdown(preserveSelection = false)
+                    Toast.makeText(this@MainActivity, outcome.sourceSummary, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        rebuildAccountDropdown(preserveSelection = false)
+        if (CloudAccountsStore.getOrderedAccounts(this).isEmpty()) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                val outcome = CloudAccountsStore.syncFromCloudAndDevice(applicationContext)
+                if (outcome.totalAccounts > 0) {
+                    withContext(Dispatchers.Main) {
+                        if (dialog.isShowing) {
+                            rebuildAccountDropdown(preserveSelection = false)
+                        }
+                    }
+                }
+            }
+        }
 
         switchNameNumber.isChecked = true
         switchIconNumber.isChecked = prefs.isBadgeIconsEnabled
@@ -1260,12 +1631,11 @@ class MainActivity : AppCompatActivity() {
         rootSwitch.isEnabled = canSilent
         rootSwitch.isChecked = hasSilent
 
-        fun getCount(): Int = editCount.text?.toString()?.toIntOrNull()?.coerceAtLeast(1) ?: 1
-
         fun setCount(num: Int) {
             val v = num.coerceAtLeast(1)
             editCount.setText(v.toString())
             startBtn.text = if (v == 1) getString(R.string.button_start_clones) else "Create $v Clones"
+            updateAccountUiForCount(v)
             when (v) {
                 1 -> chipGroup.check(R.id.chip_count_1)
                 2 -> chipGroup.check(R.id.chip_count_2)
@@ -1300,8 +1670,9 @@ class MainActivity : AppCompatActivity() {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun afterTextChanged(s: Editable?) {
-                val num = s?.toString()?.toIntOrNull() ?: 1
+                val num = (s?.toString()?.toIntOrNull() ?: 1).coerceAtLeast(1)
                 startBtn.text = if (num == 1) getString(R.string.button_start_clones) else "Create $num Clones"
+                updateAccountUiForCount(num)
             }
         })
 
@@ -1309,6 +1680,36 @@ class MainActivity : AppCompatActivity() {
             val prefix = prefixInput.text?.toString()?.trim()
                 ?.takeIf { it.isNotEmpty() } ?: app.label
             val cloneCount = getCount()
+
+            val chosenEmails = ArrayList<String>()
+            val chosenBatches = ArrayList<Int>()
+            if (cloneCount == 1) {
+                val choice = pickerChoices.getOrNull(selectedChoiceIndex)
+                if (choice?.isManual == true) {
+                    val manual = editManualEmail.text?.toString()?.trim()?.lowercase().orEmpty()
+                    if (manual.isNotEmpty() && !manual.contains("@")) {
+                        Toast.makeText(this, "يرجى إدخال بريد إلكتروني صحيح للنسخة", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    if (manual.isNotEmpty()) {
+                        val matched = CloudAccountsStore.getOrderedAccounts(this)
+                            .firstOrNull { it.email.equals(manual, ignoreCase = true) }
+                        chosenEmails.add(manual)
+                        chosenBatches.add(matched?.batchNumber ?: 0)
+                    }
+                } else if (!choice?.email.isNullOrBlank()) {
+                    chosenEmails.add(choice!!.email!!)
+                    chosenBatches.add(choice.batchNumber)
+                }
+            } else if (switchAutoBindMulti.isChecked) {
+                val unbound = CloudAccountsStore.getAvailableUnboundAccounts(this, app.packageName, history)
+                for (i in 0 until cloneCount) {
+                    val acct = unbound.getOrNull(i)
+                    chosenEmails.add(acct?.email.orEmpty())
+                    chosenBatches.add(acct?.batchNumber ?: 0)
+                }
+            }
+
             dialog.dismiss()
 
             val useRoot = rootSwitch.isChecked && hasRoot && prefs.isRootInstallEnabled
@@ -1325,7 +1726,9 @@ class MainActivity : AppCompatActivity() {
                 hueEnabled = hueSwitch.isChecked,
                 rootInstall = useRoot,
                 shizukuInstall = useShizuku,
-                silent = isSilent
+                silent = isSilent,
+                boundEmails = chosenEmails,
+                boundBatches = chosenBatches
             )
             ensureInstallPermissionThenStart(request)
         }
@@ -1356,6 +1759,7 @@ class MainActivity : AppCompatActivity() {
         hint.text = selectedApps.take(3).joinToString { it.label } +
                 (if (selectedApps.size > 3) " and ${selectedApps.size - 3} more apps" else "")
         prefixLayout?.isVisible = false
+        sheet.findViewById<View>(R.id.card_sheet_account_section)?.isVisible = false
 
         switchNameNumber.isChecked = true
         switchIconNumber.isChecked = prefs.isBadgeIconsEnabled
@@ -1530,6 +1934,10 @@ class MainActivity : AppCompatActivity() {
             putExtra(CloneService.EXTRA_ROOT_INSTALL, request.rootInstall)
             putExtra(CloneService.EXTRA_SHIZUKU_INSTALL, request.shizukuInstall)
             putExtra(CloneService.EXTRA_SILENT, request.silent)
+            if (request.boundEmails.isNotEmpty()) {
+                putStringArrayListExtra(CloneService.EXTRA_BOUND_EMAILS, ArrayList(request.boundEmails))
+                putIntegerArrayListExtra(CloneService.EXTRA_BOUND_BATCHES, ArrayList(request.boundBatches))
+            }
         }
         ContextCompat.startForegroundService(this, intent)
 

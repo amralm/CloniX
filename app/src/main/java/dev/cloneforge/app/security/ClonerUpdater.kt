@@ -118,7 +118,7 @@ object ClonerUpdater {
                 if (expectedSha256.isNotEmpty() && !actualSha.equals(expectedSha256, ignoreCase = true)) {
                     outApk.delete()
                     activity.runOnUiThread {
-                        Toast.makeText(activity, "فشل التحقق من SHA-256 للتحديث", Toast.LENGTH_LONG).show()
+                        Toast.makeText(activity, "فشل التحقق من سلامة ملف التحديث", Toast.LENGTH_LONG).show()
                     }
                     return@execute
                 }

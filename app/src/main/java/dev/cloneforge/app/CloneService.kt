@@ -58,6 +58,8 @@ class CloneService : LifecycleService() {
         val rootInstall = intent?.getBooleanExtra(EXTRA_ROOT_INSTALL, false) ?: false
         val shizukuInstall = intent?.getBooleanExtra(EXTRA_SHIZUKU_INSTALL, false) ?: false
         val silent = intent?.getBooleanExtra(EXTRA_SILENT, false) ?: false
+        val boundEmails: List<String> = intent?.getStringArrayListExtra(EXTRA_BOUND_EMAILS) ?: emptyList()
+        val boundBatches: List<Int> = intent?.getIntegerArrayListExtra(EXTRA_BOUND_BATCHES) ?: emptyList()
 
         lifecycleScope.launch(Dispatchers.IO) {
             runClones(
@@ -70,7 +72,9 @@ class CloneService : LifecycleService() {
                 hueEnabled = hueEnabled,
                 rootInstall = rootInstall,
                 shizukuInstall = shizukuInstall,
-                silent = silent
+                silent = silent,
+                boundEmails = boundEmails,
+                boundBatches = boundBatches
             )
         }
         return START_NOT_STICKY
@@ -87,6 +91,8 @@ class CloneService : LifecycleService() {
         rootInstall: Boolean,
         shizukuInstall: Boolean,
         silent: Boolean,
+        boundEmails: List<String> = emptyList(),
+        boundBatches: List<Int> = emptyList(),
         serverProfileJson: String? = null
     ) {
         val history = CloneHistoryStore(this)
@@ -124,7 +130,9 @@ class CloneService : LifecycleService() {
                     val indices = allocateCloneIndices(targetPackage, cloneCount, history)
                     for ((stepPos, actualIndex) in indices.withIndex()) {
                         val stepNum = stepPos + 1
-                        val serverProfileJson = ticket.profilesJson.getOrNull(stepPos)
+                        val profileForStep = ticket.profilesJson.getOrNull(stepPos)
+                        val assignedEmail = if (totalApps == 1) boundEmails.getOrNull(stepPos).orEmpty() else ""
+                        val assignedBatch = if (totalApps == 1) (boundBatches.getOrNull(stepPos) ?: 0) else 0
                         runCatching {
                             buildOneClone(
                                 history = history,
@@ -141,7 +149,9 @@ class CloneService : LifecycleService() {
                                 rootInstall = rootInstall,
                                 shizukuInstall = shizukuInstall,
                                 silent = silent,
-                                serverProfileJson = serverProfileJson
+                                serverProfileJson = profileForStep,
+                                assignedEmail = assignedEmail,
+                                assignedBatch = assignedBatch
                             )
                         }.onFailure { t ->
                             Log.e(TAG, "clone #$actualIndex of $targetPackage crashed", t)
@@ -217,7 +227,9 @@ class CloneService : LifecycleService() {
         rootInstall: Boolean,
         shizukuInstall: Boolean,
         silent: Boolean,
-        serverProfileJson: String? = null
+        serverProfileJson: String? = null,
+        assignedEmail: String = "",
+        assignedBatch: Int = 0
     ) {
         val contentLabel = if (addNumberName) "$labelPrefix #$index" else labelPrefix
         val badgeText = if (addNumberIcon) "#$index" else null
@@ -274,6 +286,51 @@ class CloneService : LifecycleService() {
             serverProfileJson = serverProfileJson,
             leaseBindingToken = leaseBindingToken
         )
+
+        var deviceSummary: String? = null
+        if (!serverProfileJson.isNullOrBlank()) {
+            runCatching {
+                val j = org.json.JSONObject(serverProfileJson)
+                val mfg = j.optString("manufacturer", "").trim()
+                val mod = j.optString("model", "").trim()
+                val rel = j.optString("release", "").trim()
+                val title = if (mod.startsWith(mfg, ignoreCase = true) || mfg.isEmpty()) mod else "$mfg $mod"
+                if (title.isNotBlank()) {
+                    deviceSummary = if (rel.isNotBlank()) "$title · Android $rel" else title
+                }
+            }
+        }
+
+        if (result.success) {
+            val mutated = result.mutatedPackage ?: defaultMutated(targetPackage, index)
+            val autoQuarantined = when {
+                dev.cloneforge.patcher.installer.RootHelper.isRootAvailable() ->
+                    dev.cloneforge.patcher.installer.RootHelper.quarantineCloneBackground(mutated, false)
+                dev.cloneforge.patcher.installer.ShizukuInstaller.isShizukuPermissionGranted() ->
+                    dev.cloneforge.patcher.installer.ShizukuInstaller.quarantineCloneBackground(mutated)
+                else -> false
+            }
+            history.addClone(
+                originalPackage = targetPackage,
+                clonePackage = mutated,
+                cloneLabel = contentLabel,
+                apkPath = result.apkPath.orEmpty(),
+                boundEmail = assignedEmail.takeIf { it.isNotBlank() },
+                batchNumber = if (assignedEmail.isNotBlank()) assignedBatch else null,
+                deviceModelSummary = deviceSummary,
+                isQuarantined = autoQuarantined
+            )
+            if (assignedEmail.isNotBlank()) {
+                runCatching {
+                    val bindingsArr = dev.cloneforge.app.security.CloudAccountsStore
+                        .buildBindingsJsonArray(applicationContext, history)
+                    if (bindingsArr.length() > 0) {
+                        dev.cloneforge.app.security.LicenseManager.pushCloudBindings(applicationContext, bindingsArr)
+                    }
+                }
+            }
+        }
+
         withContext(Dispatchers.Main.immediate) {
             CloneBus.post(CloneBus.CloneProgressEvent(
                 targetPackage = targetPackage,
@@ -291,16 +348,10 @@ class CloneService : LifecycleService() {
 
             if (result.success) {
                 val mutated = result.mutatedPackage ?: defaultMutated(targetPackage, index)
-                history.addClone(
-                    originalPackage = targetPackage,
-                    clonePackage = mutated,
-                    cloneLabel = contentLabel,
-                    apkPath = result.apkPath.orEmpty()
-                )
                 notifyCompletion(
                     notificationId = completionId(result.sessionId, index),
                     title = getString(R.string.notif_clone_installed_title, contentLabel),
-                    text = mutated
+                    text = if (assignedEmail.isNotBlank()) "$mutated · $assignedEmail" else mutated
                 )
             } else {
                 notifyCompletion(
@@ -394,6 +445,8 @@ class CloneService : LifecycleService() {
         const val EXTRA_ROOT_INSTALL = "dev.cloneforge.EXTRA_ROOT_INSTALL"
         const val EXTRA_SHIZUKU_INSTALL = "dev.cloneforge.EXTRA_SHIZUKU_INSTALL"
         const val EXTRA_SILENT = "dev.cloneforge.EXTRA_SILENT"
+        const val EXTRA_BOUND_EMAILS = "dev.cloneforge.EXTRA_BOUND_EMAILS"
+        const val EXTRA_BOUND_BATCHES = "dev.cloneforge.EXTRA_BOUND_BATCHES"
 
         const val NOTIF_PROGRESS_ID = 2001
 

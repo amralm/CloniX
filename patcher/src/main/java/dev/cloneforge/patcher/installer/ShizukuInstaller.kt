@@ -166,6 +166,37 @@ object ShizukuInstaller {
         }.getOrDefault(false)
     }
 
+    /**
+     * Stops and restricts background execution of a clone via Shizuku privileged shell (uid 2000, non-root).
+     */
+    fun quarantineCloneBackground(packageName: String): Boolean {
+        if (!isShizukuPermissionGranted() || !packageName.matches(Regex("^[a-zA-Z0-9._]+$"))) return false
+        return runCatching {
+            val cmd = "am force-stop '$packageName'; " +
+                "cmd appops set '$packageName' RUN_IN_BACKGROUND ignore 2>/dev/null; " +
+                "cmd appops set '$packageName' RUN_ANY_IN_BACKGROUND ignore 2>/dev/null; " +
+                "cmd appops set '$packageName' WAKE_LOCK ignore 2>/dev/null; " +
+                "am set-standby-bucket '$packageName' restricted 2>/dev/null"
+            val proc = newProcess(arrayOf("sh", "-c", cmd), null, null)
+            proc.waitFor() == 0
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Restores active execution state for the selected clone via Shizuku (uid 2000, non-root).
+     */
+    fun allowCloneForeground(packageName: String): Boolean {
+        if (!isShizukuPermissionGranted() || !packageName.matches(Regex("^[a-zA-Z0-9._]+$"))) return false
+        return runCatching {
+            val cmd = "cmd appops set '$packageName' RUN_IN_BACKGROUND allow 2>/dev/null; " +
+                "cmd appops set '$packageName' RUN_ANY_IN_BACKGROUND allow 2>/dev/null; " +
+                "cmd appops set '$packageName' WAKE_LOCK allow 2>/dev/null; " +
+                "am set-standby-bucket '$packageName' active 2>/dev/null"
+            val proc = newProcess(arrayOf("sh", "-c", cmd), null, null)
+            proc.waitFor() == 0
+        }.getOrDefault(false)
+    }
+
     private fun streamApkToSession(sessionId: String, splitName: String, apkFile: File): Boolean {
         return runCatching {
             val fileSize = apkFile.length()

@@ -5,11 +5,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Persistent record of produced clones: original package -> list of clones
- * ("orig package", "mutated package", display label serialized as JSON).
- *
- * Backed by SharedPreferences named `<applicationId>-prefs` so the state
- * survives process death and device restarts.
+ * Persistent SSOT record of produced clones:
+ *  - originalPackage, clonePackage, cloneLabel, apkPath
+ *  - boundEmail (1-to-1 bound E-Plus Bot subscriber account email)
+ *  - batchNumber (batch index matching E-Plus Bot)
+ *  - deviceModelSummary (spoofed device identity summary, e.g. "Google Pixel 8a · Android 15")
+ *  - isQuarantined (true when background execution is locked / frozen)
  */
 class CloneHistoryStore(context: Context) {
 
@@ -17,7 +18,11 @@ class CloneHistoryStore(context: Context) {
         val originalPackage: String,
         val clonePackage: String,
         val cloneLabel: String,
-        val apkPath: String = ""
+        val apkPath: String = "",
+        val boundEmail: String = "",
+        val batchNumber: Int = 0,
+        val deviceModelSummary: String = "",
+        val isQuarantined: Boolean = false
     )
 
     private val prefs = context.applicationContext.getSharedPreferences(
@@ -25,18 +30,88 @@ class CloneHistoryStore(context: Context) {
         Context.MODE_PRIVATE
     )
 
-    /** Adds a clone to the history; re-cloning the same target overwrites the old row. */
-    fun addClone(originalPackage: String, clonePackage: String, cloneLabel: String, apkPath: String = "") {
+    /**
+     * Adds or updates a clone in history while preserving existing metadata unless overridden.
+     * Enforces strict 1-to-1 email uniqueness across clones of the same original package.
+     */
+    @Synchronized
+    fun addClone(
+        originalPackage: String,
+        clonePackage: String,
+        cloneLabel: String,
+        apkPath: String = "",
+        boundEmail: String? = null,
+        batchNumber: Int? = null,
+        deviceModelSummary: String? = null,
+        isQuarantined: Boolean? = null
+    ) {
         if (originalPackage.isBlank() || clonePackage.isBlank()) return
-        val existing = clones().filterNot {
-            it.originalPackage == originalPackage && it.clonePackage == clonePackage
-        }
-        val list = mutableListOf(CloneEntry(originalPackage, clonePackage, cloneLabel, apkPath))
-        list.addAll(existing)
+        val currentAll = clones()
+        val prev = currentAll.firstOrNull { it.clonePackage == clonePackage }
+        val normalizedEmail = (boundEmail ?: prev?.boundEmail.orEmpty()).trim().lowercase()
+
+        val remaining = currentAll
+            .filterNot { it.clonePackage == clonePackage }
+            .map { other ->
+                if (normalizedEmail.isNotEmpty() &&
+                    other.originalPackage == originalPackage &&
+                    other.boundEmail.equals(normalizedEmail, ignoreCase = true)
+                ) {
+                    other.copy(boundEmail = "", batchNumber = 0)
+                } else {
+                    other
+                }
+            }
+
+        val updated = CloneEntry(
+            originalPackage = originalPackage,
+            clonePackage = clonePackage,
+            cloneLabel = cloneLabel,
+            apkPath = apkPath.ifBlank { prev?.apkPath.orEmpty() },
+            boundEmail = normalizedEmail,
+            batchNumber = batchNumber ?: (prev?.batchNumber ?: 0),
+            deviceModelSummary = deviceModelSummary ?: prev?.deviceModelSummary.orEmpty(),
+            isQuarantined = isQuarantined ?: (prev?.isQuarantined ?: false)
+        )
+        val list = ArrayList<CloneEntry>(remaining.size + 1)
+        list.add(updated)
+        list.addAll(remaining)
         persist(list.take(MAX_ENTRIES))
     }
 
-    /** Removes a clone from the history. */
+    @Synchronized
+    fun updateCloneMetadata(
+        clonePackage: String,
+        boundEmail: String? = null,
+        batchNumber: Int? = null,
+        deviceModelSummary: String? = null,
+        isQuarantined: Boolean? = null
+    ) {
+        if (clonePackage.isBlank()) return
+        val all = clones()
+        val target = all.firstOrNull { it.clonePackage == clonePackage } ?: return
+        val nextEmail = (boundEmail ?: target.boundEmail).trim().lowercase()
+        val nextList = all.map { entry ->
+            when {
+                entry.clonePackage == clonePackage -> entry.copy(
+                    boundEmail = nextEmail,
+                    batchNumber = if (boundEmail != null && nextEmail.isEmpty()) 0 else (batchNumber ?: entry.batchNumber),
+                    deviceModelSummary = deviceModelSummary ?: entry.deviceModelSummary,
+                    isQuarantined = isQuarantined ?: entry.isQuarantined
+                )
+                nextEmail.isNotEmpty() &&
+                    entry.originalPackage == target.originalPackage &&
+                    entry.boundEmail.equals(nextEmail, ignoreCase = true) -> entry.copy(
+                    boundEmail = "",
+                    batchNumber = 0
+                )
+                else -> entry
+            }
+        }
+        persist(nextList)
+    }
+
+    @Synchronized
     fun removeClone(clonePackage: String) {
         if (clonePackage.isBlank()) return
         val existing = clones().filterNot { it.clonePackage == clonePackage }
@@ -48,6 +123,18 @@ class CloneHistoryStore(context: Context) {
     fun clonesOf(originalPackage: String): List<CloneEntry> =
         clones().filter { it.originalPackage == originalPackage }
 
+    fun findByClonePackage(clonePackage: String): CloneEntry? =
+        clones().firstOrNull { it.clonePackage == clonePackage }
+
+    fun findByEmail(email: String, originalPackage: String? = null): CloneEntry? {
+        val norm = email.trim().lowercase()
+        if (norm.isEmpty()) return null
+        return clones().firstOrNull {
+            it.boundEmail.equals(norm, ignoreCase = true) &&
+                (originalPackage == null || it.originalPackage == originalPackage)
+        }
+    }
+
     private fun persist(entries: List<CloneEntry>) {
         val arr = JSONArray()
         for (e in entries) {
@@ -57,6 +144,10 @@ class CloneHistoryStore(context: Context) {
                     .put(KEY_PKG, e.clonePackage)
                     .put(KEY_LABEL, e.cloneLabel)
                     .put(KEY_APK_PATH, e.apkPath)
+                    .put(KEY_EMAIL, e.boundEmail)
+                    .put(KEY_BATCH, e.batchNumber)
+                    .put(KEY_DEVICE_SUMMARY, e.deviceModelSummary)
+                    .put(KEY_QUARANTINED, e.isQuarantined)
             )
         }
         prefs.edit().putString(KEY_CLONES, arr.toString()).apply()
@@ -72,11 +163,19 @@ class CloneHistoryStore(context: Context) {
                 val orig = obj.optString(KEY_ORIG)
                 val pkg = obj.optString(KEY_PKG)
                 if (orig.isBlank() || pkg.isBlank()) continue
-                out += CloneEntry(orig, pkg, obj.optString(KEY_LABEL), obj.optString(KEY_APK_PATH, ""))
+                out += CloneEntry(
+                    originalPackage = orig,
+                    clonePackage = pkg,
+                    cloneLabel = obj.optString(KEY_LABEL),
+                    apkPath = obj.optString(KEY_APK_PATH, ""),
+                    boundEmail = obj.optString(KEY_EMAIL, "").trim().lowercase(),
+                    batchNumber = obj.optInt(KEY_BATCH, 0),
+                    deviceModelSummary = obj.optString(KEY_DEVICE_SUMMARY, ""),
+                    isQuarantined = obj.optBoolean(KEY_QUARANTINED, false)
+                )
             }
             out
         } catch (_: Exception) {
-            // Corrupted preference payload -> start over rather than crash the UI.
             emptyList()
         }
     }
@@ -87,6 +186,10 @@ class CloneHistoryStore(context: Context) {
         const val KEY_PKG = "pkg"
         const val KEY_LABEL = "label"
         const val KEY_APK_PATH = "apk_path"
+        const val KEY_EMAIL = "bound_email"
+        const val KEY_BATCH = "batch_num"
+        const val KEY_DEVICE_SUMMARY = "device_summary"
+        const val KEY_QUARANTINED = "quarantined"
         const val MAX_ENTRIES = 1024
     }
 }

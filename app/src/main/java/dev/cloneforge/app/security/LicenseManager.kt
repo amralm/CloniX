@@ -677,6 +677,87 @@ object LicenseManager {
         return verifyRsaSignature(data, sigB64)
     }
 
+    data class CloudAccountsResponse(
+        val ok: Boolean,
+        val accountsVersion: Int = 0,
+        val accountsJson: String = "[]",
+        val bindingsJson: String = "[]",
+        val errorMessage: String = ""
+    )
+
+    fun fetchCloudAccounts(context: Context): CloudAccountsResponse {
+        val licenseKey = getStoredLicenseKey(context)
+        if (licenseKey.isEmpty() || !hasActiveInMemoryLease()) {
+            return CloudAccountsResponse(ok = false, errorMessage = "يرجى تفعيل التطبيق أولاً")
+        }
+        val deviceId = getDeviceId(context)
+        val nonce = generateNonce()
+        val payload = JSONObject().apply {
+            put("licenseKey", licenseKey)
+            put("deviceId", deviceId)
+            put("nonce", nonce)
+        }
+        val resp = postJson("$SERVER_URL/api/cloner/accounts", payload)
+            ?: return CloudAccountsResponse(ok = false, errorMessage = "UNAVAILABLE")
+
+        if (!resp.optBoolean("ok", false)) {
+            val code = resp.optString("code", "ERROR")
+            return CloudAccountsResponse(ok = false, errorMessage = mapServerError(code, resp.optString("error", "")))
+        }
+
+        val rKey = resp.optString("licenseKey", "")
+        val rDevice = resp.optString("deviceId", "")
+        val rNonce = resp.optString("nonce", "")
+        val ver = resp.optInt("accountsVersion", 0)
+        val issuedAt = resp.optLong("issuedAt", 0L)
+        val accountsHash = resp.optString("accountsHash", "")
+        val sig = resp.optString("signature", "")
+        val arr = resp.optJSONArray("accounts") ?: org.json.JSONArray()
+        val bindingsArr = resp.optJSONArray("bindings") ?: org.json.JSONArray()
+
+        if (rNonce != nonce || rDevice != deviceId) {
+            return CloudAccountsResponse(ok = false, errorMessage = "عدم تطابق بيانات المزامنة")
+        }
+        val computedHash = sha256Hex(arr.toString())
+        if (!computedHash.equals(accountsHash, ignoreCase = true)) {
+            return CloudAccountsResponse(ok = false, errorMessage = "فشل فحص سلامة قائمة الحسابات")
+        }
+        val canonical = "CLONER_ACCOUNTS_V1|$rKey|$rDevice|$ver|$rNonce|$issuedAt|$accountsHash"
+        if (!verifyRsaSignature(canonical, sig)) {
+            return CloudAccountsResponse(ok = false, errorMessage = "توقيع قائمة الحسابات غير موثق")
+        }
+        return CloudAccountsResponse(
+            ok = true,
+            accountsVersion = ver,
+            accountsJson = arr.toString(),
+            bindingsJson = bindingsArr.toString()
+        )
+    }
+
+    fun pushCloudBindings(context: Context, bindingsArr: org.json.JSONArray): Boolean {
+        val licenseKey = getStoredLicenseKey(context)
+        if (licenseKey.isEmpty() || !hasActiveInMemoryLease()) return false
+        val deviceId = getDeviceId(context)
+        val nonce = generateNonce()
+        val payload = JSONObject().apply {
+            put("licenseKey", licenseKey)
+            put("deviceId", deviceId)
+            put("nonce", nonce)
+            put("bindings", bindingsArr)
+        }
+        val resp = postJson("$SERVER_URL/api/cloner/bindings", payload) ?: return false
+        if (!resp.optBoolean("ok", false)) return false
+        val rKey = resp.optString("licenseKey", "")
+        val rDevice = resp.optString("deviceId", "")
+        val rNonce = resp.optString("nonce", "")
+        val issuedAt = resp.optLong("issuedAt", 0L)
+        val bindingsHash = resp.optString("bindingsHash", "")
+        val sig = resp.optString("signature", "")
+        if (rNonce != nonce || rDevice != deviceId) return false
+        val canonical = "CLONER_BINDINGS_V1|$rKey|$rDevice|$rNonce|$issuedAt|$bindingsHash"
+        return verifyRsaSignature(canonical, sig)
+    }
+
     private fun verifyRsaSignature(data: String, sigB64: String): Boolean {
         return try {
             if (sigB64.isEmpty()) return false
