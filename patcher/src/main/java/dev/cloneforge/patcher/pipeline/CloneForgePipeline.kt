@@ -69,7 +69,8 @@ class CloneForgePipeline(
         useShizuku: Boolean = false,
         compactStorage: Boolean = true,
         serverProfileJson: String? = null,
-        leaseBindingToken: String? = null
+        leaseBindingToken: String? = null,
+        adbStageOnly: Boolean = false
     ): CloneResult {
         val cloneSuffix = CfConstants.cloneSuffix(cloneIndex)
         val mutatedPackage = "$targetPackage.$cloneSuffix"
@@ -221,6 +222,7 @@ class CloneForgePipeline(
                 dev.cloneforge.patcher.installer.ShizukuInstaller.installApk(savedBaseApk, savedSplits)
             } else false
 
+            var finalApkReportPath = savedBaseApk.absolutePath
             val sessionId = when {
                 rootSuccess -> {
                     progress(PROGRESS_DONE, "Clone installed silently via root")
@@ -229,6 +231,20 @@ class CloneForgePipeline(
                 shizukuSuccess -> {
                     progress(PROGRESS_DONE, "Clone installed silently via Shizuku")
                     -200
+                }
+                adbStageOnly -> {
+                    val extBase = context.externalCacheDir ?: context.cacheDir
+                    val adbDir = File(extBase, "adb_stage/$mutatedPackage").apply {
+                        deleteRecursively()
+                        mkdirs()
+                    }
+                    savedBaseApk.copyTo(File(adbDir, "base.apk"), overwrite = true)
+                    for ((sIdx, sp) in savedSplits.withIndex()) {
+                        sp.copyTo(File(adbDir, "split_$sIdx.apk"), overwrite = true)
+                    }
+                    finalApkReportPath = adbDir.absolutePath
+                    progress(PROGRESS_DONE, "Clone staged for silent ADB installation")
+                    -300
                 }
                 else -> {
                     val commit = ClonePackageInstaller(context).installCloneBundle(
@@ -245,6 +261,7 @@ class CloneForgePipeline(
             val installMsg = when {
                 rootSuccess -> "Clone $mutatedPackage installed successfully via root"
                 shizukuSuccess -> "Clone $mutatedPackage installed successfully via Shizuku"
+                adbStageOnly -> "Clone $mutatedPackage staged for silent ADB install"
                 else -> "Clone $mutatedPackage ready and installation session committed"
             }
 
@@ -253,7 +270,7 @@ class CloneForgePipeline(
                 sessionId = sessionId,
                 success = true,
                 message = installMsg,
-                apkPath = savedBaseApk.absolutePath
+                apkPath = finalApkReportPath
             )
         } catch (t: Throwable) {
             Log.e(TAG, "Clone build failed: ${t.message}", t)

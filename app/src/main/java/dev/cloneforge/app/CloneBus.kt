@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
  * Simple process-wide event bus for clone progress.
@@ -42,6 +43,12 @@ object CloneBus {
 
     /** Last event emitted, for quick state inspection. */
     val latest: StateFlow<CloneProgressEvent?> = _latest
+
+    @Volatile
+    var activeJobRunning: Boolean = false
+
+    /** Directories staged under externalCacheDir/adb_stage/<pkg> awaiting silent Windows ADB pm install. */
+    val pendingAdbStageDirs: ConcurrentLinkedQueue<String> = ConcurrentLinkedQueue()
 
     fun post(event: CloneProgressEvent) {
         _latest.value = event

@@ -7,6 +7,8 @@ import android.os.Build
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import dev.cloneforge.patcher.installer.RootHelper
+import dev.cloneforge.patcher.installer.ShizukuInstaller
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.File
@@ -119,6 +121,17 @@ object ClonerUpdater {
                     outApk.delete()
                     activity.runOnUiThread {
                         Toast.makeText(activity, "فشل التحقق من سلامة ملف التحديث", Toast.LENGTH_LONG).show()
+                    }
+                    return@execute
+                }
+                val silentOk = when {
+                    RootHelper.isRootAvailable() -> RootHelper.installApk(outApk)
+                    ShizukuInstaller.isShizukuPermissionGranted() -> ShizukuInstaller.installApk(outApk)
+                    else -> false
+                }
+                if (silentOk) {
+                    activity.runOnUiThread {
+                        Toast.makeText(activity, "تم تثبيت التحديث v$version بنجاح", Toast.LENGTH_LONG).show()
                     }
                     return@execute
                 }

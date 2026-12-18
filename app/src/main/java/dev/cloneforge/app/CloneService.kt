@@ -58,6 +58,7 @@ class CloneService : LifecycleService() {
         val rootInstall = intent?.getBooleanExtra(EXTRA_ROOT_INSTALL, false) ?: false
         val shizukuInstall = intent?.getBooleanExtra(EXTRA_SHIZUKU_INSTALL, false) ?: false
         val silent = intent?.getBooleanExtra(EXTRA_SILENT, false) ?: false
+        val adbStageOnly = intent?.getBooleanExtra(EXTRA_ADB_STAGE_ONLY, false) ?: false
         val boundEmails: List<String> = intent?.getStringArrayListExtra(EXTRA_BOUND_EMAILS) ?: emptyList()
         val boundBatches: List<Int> = intent?.getIntegerArrayListExtra(EXTRA_BOUND_BATCHES) ?: emptyList()
 
@@ -73,6 +74,7 @@ class CloneService : LifecycleService() {
                 rootInstall = rootInstall,
                 shizukuInstall = shizukuInstall,
                 silent = silent,
+                adbStageOnly = adbStageOnly,
                 boundEmails = boundEmails,
                 boundBatches = boundBatches
             )
@@ -91,12 +93,14 @@ class CloneService : LifecycleService() {
         rootInstall: Boolean,
         shizukuInstall: Boolean,
         silent: Boolean,
+        adbStageOnly: Boolean = false,
         boundEmails: List<String> = emptyList(),
         boundBatches: List<Int> = emptyList(),
         serverProfileJson: String? = null
     ) {
         val history = CloneHistoryStore(this)
         val totalApps = targetPackages.size
+        CloneBus.activeJobRunning = true
         try {
             jobMutex.withLock {
                 for ((pkgIdx, targetPackage) in targetPackages.withIndex()) {
@@ -149,6 +153,7 @@ class CloneService : LifecycleService() {
                                 rootInstall = rootInstall,
                                 shizukuInstall = shizukuInstall,
                                 silent = silent,
+                                adbStageOnly = adbStageOnly,
                                 serverProfileJson = profileForStep,
                                 assignedEmail = assignedEmail,
                                 assignedBatch = assignedBatch
@@ -174,6 +179,7 @@ class CloneService : LifecycleService() {
                 }
             }
         } finally {
+            CloneBus.activeJobRunning = false
             withContext(Dispatchers.Main.immediate) {
                 stopSelfResult(startId)
             }
@@ -227,6 +233,7 @@ class CloneService : LifecycleService() {
         rootInstall: Boolean,
         shizukuInstall: Boolean,
         silent: Boolean,
+        adbStageOnly: Boolean = false,
         serverProfileJson: String? = null,
         assignedEmail: String = "",
         assignedBatch: Int = 0
@@ -284,7 +291,8 @@ class CloneService : LifecycleService() {
             useShizuku = shizukuInstall,
             compactStorage = compactStorage,
             serverProfileJson = serverProfileJson,
-            leaseBindingToken = leaseBindingToken
+            leaseBindingToken = leaseBindingToken,
+            adbStageOnly = adbStageOnly
         )
 
         var deviceSummary: String? = null
@@ -303,6 +311,9 @@ class CloneService : LifecycleService() {
 
         if (result.success) {
             val mutated = result.mutatedPackage ?: defaultMutated(targetPackage, index)
+            if (result.sessionId == -300 && !result.apkPath.isNullOrBlank()) {
+                CloneBus.pendingAdbStageDirs.add(result.apkPath)
+            }
             val autoQuarantined = when {
                 dev.cloneforge.patcher.installer.RootHelper.isRootAvailable() ->
                     dev.cloneforge.patcher.installer.RootHelper.quarantineCloneBackground(mutated, false)
@@ -445,6 +456,7 @@ class CloneService : LifecycleService() {
         const val EXTRA_ROOT_INSTALL = "dev.cloneforge.EXTRA_ROOT_INSTALL"
         const val EXTRA_SHIZUKU_INSTALL = "dev.cloneforge.EXTRA_SHIZUKU_INSTALL"
         const val EXTRA_SILENT = "dev.cloneforge.EXTRA_SILENT"
+        const val EXTRA_ADB_STAGE_ONLY = "dev.cloneforge.EXTRA_ADB_STAGE_ONLY"
         const val EXTRA_BOUND_EMAILS = "dev.cloneforge.EXTRA_BOUND_EMAILS"
         const val EXTRA_BOUND_BATCHES = "dev.cloneforge.EXTRA_BOUND_BATCHES"
 

@@ -2,17 +2,24 @@ package dev.cloneforge.app.security
 
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Intent
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import android.os.Binder
+import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.util.Base64
+import androidx.core.content.ContextCompat
+import dev.cloneforge.app.CloneBus
 import dev.cloneforge.app.CloneHistoryStore
+import dev.cloneforge.app.CloneService
 import dev.cloneforge.patcher.installer.RootHelper
+import dev.cloneforge.patcher.installer.ShizukuInstaller
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 /**
  * High-speed (<15ms) bidirectional IPC ContentProvider bridging E-Plus Bot (Windows ADB)
@@ -51,6 +58,15 @@ class EPlusSyncProvider : ContentProvider() {
 
         val pm = ctx.packageManager
         val hasRoot = RootHelper.isRootAvailable()
+        val hasShizuku = runCatching { ShizukuInstaller.isShizukuPermissionGranted() }.getOrDefault(false)
+        val selfPi = runCatching { pm.getPackageInfo(ctx.packageName, 0) }.getOrNull()
+        val clonerVer = selfPi?.versionName.orEmpty().ifEmpty { "2.2.0" }
+        val clonerCode = if (selfPi != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) selfPi.longVersionCode
+            else @Suppress("DEPRECATION") selfPi.versionCode.toLong()
+        } else 4L
+        val bingOriginalInstalled = runCatching { pm.getPackageInfo("com.microsoft.bing", 0); true }.getOrDefault(false)
+
         val clonesJson = JSONArray()
         for (entry in history.clones()) {
             val installed = runCatching { pm.getPackageInfo(entry.clonePackage, 0); true }.getOrDefault(false)
@@ -81,16 +97,35 @@ class EPlusSyncProvider : ContentProvider() {
             )
         }
 
+        val latestEv = CloneBus.latest.value
+        val stagedDirs = JSONArray()
+        CloneBus.pendingAdbStageDirs.forEach { stagedDirs.put(it) }
+        val forgeStatus = JSONObject()
+            .put("running", CloneBus.activeJobRunning)
+            .put("cloneIndex", latestEv?.cloneIndex ?: 0)
+            .put("totalClones", latestEv?.totalClones ?: 0)
+            .put("percent", latestEv?.percent ?: 0)
+            .put("message", latestEv?.message.orEmpty())
+            .put("finished", latestEv?.finished ?: false)
+            .put("success", latestEv?.success ?: false)
+            .put("mutatedPackage", latestEv?.mutatedPackage.orEmpty())
+            .put("pendingAdbStageDirs", stagedDirs)
+
         val summary = LicenseManager.getSessionSummary(ctx)
         val payload = JSONObject()
             .put("ok", true)
             .put("deviceId", LicenseManager.getDeviceId(ctx))
             .put("deviceName", LicenseManager.getDeviceName())
+            .put("clonerVersion", clonerVer)
+            .put("clonerVersionCode", clonerCode)
+            .put("bingOriginalInstalled", bingOriginalInstalled)
             .put("hasRoot", hasRoot)
+            .put("hasShizuku", hasShizuku)
             .put("licenseActive", LicenseManager.hasActiveInMemoryLease())
             .put("maskedKey", summary.maskedKey)
             .put("plan", summary.planDisplay)
             .put("accountsVersion", CloudAccountsStore.getAccountsVersion(ctx))
+            .put("forgeStatus", forgeStatus)
             .put("accounts", accountsJson)
             .put("clones", clonesJson)
 
@@ -105,6 +140,87 @@ class EPlusSyncProvider : ContentProvider() {
         val out = Bundle()
         val resJson = try {
             when (method) {
+                "activate_license" -> {
+                    val obj = JSONObject(decodeArgJson(arg))
+                    val key = obj.optString("licenseKey", "").trim()
+                    val res = LicenseManager.activate(ctx, key, rememberKey = true)
+                    JSONObject()
+                        .put("ok", res.ok)
+                        .put("plan", res.plan)
+                        .put("customerName", res.customerName)
+                        .put("error", res.errorMessage)
+                }
+                "start_auto_forge" -> {
+                    if (CloneBus.activeJobRunning) {
+                        JSONObject().put("ok", false).put("error", "يوجد استنساخ قيد التشغيل حالياً على الهاتف")
+                    } else {
+                        val obj = JSONObject(decodeArgJson(arg))
+                        val targetPkg = obj.optString("targetPackage", "com.microsoft.bing").trim()
+                        val labelPrefix = obj.optString("labelPrefix", "Bing").trim().ifEmpty { "Bing" }
+                        val emailsArr = obj.optJSONArray("emails") ?: JSONArray()
+                        val batchesArr = obj.optJSONArray("batches") ?: JSONArray()
+                        val emailsList = ArrayList<String>()
+                        val batchesList = ArrayList<Int>()
+                        for (i in 0 until emailsArr.length()) {
+                            val em = emailsArr.optString(i, "").trim().lowercase()
+                            if (em.isNotEmpty()) {
+                                emailsList.add(em)
+                                batchesList.add(batchesArr.optInt(i, 0))
+                            }
+                        }
+                        val count = obj.optInt("count", emailsList.size).coerceAtLeast(1)
+                        val pm = ctx.packageManager
+                        val pkgExists = runCatching { pm.getPackageInfo(targetPkg, 0); true }.getOrDefault(false)
+                        if (!pkgExists) {
+                            JSONObject().put("ok", false).put("code", "BING_MISSING").put("error", "تطبيق Bing الأصلي غير مثبت على الهاتف")
+                        } else {
+                            if (!LicenseManager.hasActiveInMemoryLease()) {
+                                val storedKey = obj.optString("licenseKey", "").trim().ifEmpty { LicenseManager.getStoredLicenseKey(ctx) }
+                                if (storedKey.isNotEmpty()) {
+                                    LicenseManager.activate(ctx, storedKey, rememberKey = true)
+                                }
+                            }
+                            val hasRoot = RootHelper.isRootAvailable()
+                            val hasShizuku = runCatching { ShizukuInstaller.isShizukuPermissionGranted() }.getOrDefault(false)
+                            val adbStageOnly = !hasRoot && !hasShizuku
+                            CloneBus.clear()
+                            CloneBus.pendingAdbStageDirs.clear()
+                            val intent = Intent(ctx, CloneService::class.java).apply {
+                                putExtra(CloneService.EXTRA_TARGET_PACKAGE, targetPkg)
+                                putExtra(CloneService.EXTRA_APP_LABEL, labelPrefix)
+                                putExtra(CloneService.EXTRA_CLONE_COUNT, count)
+                                putExtra(CloneService.EXTRA_ADD_NUMBER_NAME, true)
+                                putExtra(CloneService.EXTRA_ADD_NUMBER_ICON, true)
+                                putExtra(CloneService.EXTRA_HUE_ENABLED, true)
+                                putExtra(CloneService.EXTRA_ROOT_INSTALL, hasRoot)
+                                putExtra(CloneService.EXTRA_SHIZUKU_INSTALL, !hasRoot && hasShizuku)
+                                putExtra(CloneService.EXTRA_ADB_STAGE_ONLY, adbStageOnly)
+                                putExtra(CloneService.EXTRA_SILENT, true)
+                                if (emailsList.isNotEmpty()) {
+                                    putStringArrayListExtra(CloneService.EXTRA_BOUND_EMAILS, emailsList)
+                                    putIntegerArrayListExtra(CloneService.EXTRA_BOUND_BATCHES, batchesList)
+                                }
+                            }
+                            ContextCompat.startForegroundService(ctx, intent)
+                            JSONObject()
+                                .put("ok", true)
+                                .put("count", count)
+                                .put("installEngine", if (hasRoot) "root" else if (hasShizuku) "shizuku" else "adb_stage")
+                        }
+                    }
+                }
+                "ack_adb_staged" -> {
+                    val obj = JSONObject(decodeArgJson(arg))
+                    val dirPath = obj.optString("dirPath", "").trim()
+                    if (dirPath.isNotEmpty()) {
+                        CloneBus.pendingAdbStageDirs.remove(dirPath)
+                        runCatching {
+                            val f = File(dirPath)
+                            if (f.canonicalPath.contains("/adb_stage/")) f.deleteRecursively()
+                        }
+                    }
+                    JSONObject().put("ok", true)
+                }
                 "sync_from_bot" -> {
                     val decoded = decodeArgJson(arg)
                     val outcome = CloudAccountsStore.ingestFromBotAdb(ctx, decoded)
