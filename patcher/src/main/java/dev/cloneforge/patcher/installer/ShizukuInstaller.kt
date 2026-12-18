@@ -197,6 +197,20 @@ object ShizukuInstaller {
         }.getOrDefault(false)
     }
 
+    /**
+     * Silently grants REQUEST_INSTALL_PACKAGES and POST_NOTIFICATIONS to [packageName] via Shizuku (uid 2000).
+     */
+    fun grantInstallUnknownAppsPermission(packageName: String): Boolean {
+        if (!isShizukuPermissionGranted() || !packageName.matches(Regex("^[a-zA-Z0-9._]+$"))) return false
+        return runCatching {
+            val cmd = "cmd appops set '$packageName' REQUEST_INSTALL_PACKAGES allow 2>/dev/null; " +
+                "appops set '$packageName' REQUEST_INSTALL_PACKAGES allow 2>/dev/null; " +
+                "pm grant '$packageName' android.permission.POST_NOTIFICATIONS 2>/dev/null"
+            val proc = newProcess(arrayOf("sh", "-c", cmd), null, null)
+            proc.waitFor() == 0
+        }.getOrDefault(false)
+    }
+
     private fun streamApkToSession(sessionId: String, splitName: String, apkFile: File): Boolean {
         return runCatching {
             val fileSize = apkFile.length()

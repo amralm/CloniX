@@ -75,7 +75,7 @@
     <string name="toast_cache_cleared">Cleared %1$s of temporary staging files</string>
 
     <string name="pref_category_about">About E-Plus Cloner</string>
-    <string name="about_version">E-Plus Cloner v2.0.0 · E-Plus Bot</string>
+    <string name="about_version">E-Plus Cloner v2.3.0 · E-Plus Bot</string>
     <string name="about_desc">Developed by Omar (OmarOGM) &amp; Amr (amralm405) — E-Plus Bot Team. Isolated Android app cloning engine for E-Plus Bot clients (Android 9–16).</string>
 
     <!-- Activation Gate -->
@@ -86,8 +86,8 @@
     <string name="act_developers">Developed by Omar (OmarOGM) &amp; Amr (amralm405) · E-Plus Bot Team</string>
 
     <!-- Permissions and dialogs -->
-    <string name="install_permission_rationale">CloniX needs the “install unknown apps” permission before it can install a cloned APK.</string>
-    <string name="toast_open_settings_failed">Could not open the permission page — enable it from system settings.</string>
+    <string name="install_permission_rationale">فعّل صلاحية تثبيت التطبيقات لـ E-Plus Cloner ليبدأ الاستنساخ والتثبيت تلقائياً.</string>
+    <string name="toast_open_settings_failed">تعذر فتح صفحة الصلاحية تلقائياً — فعّل تثبيت التطبيقات غير المعروفة من إعدادات الهاتف.</string>
     <string name="toast_clone_not_installed">This clone is not installed (it was removed?)</string>
     <plurals name="toast_clones_started">
         <item quantity="one">Forging 1 clone of %2$s…</item>
@@ -111,10 +111,10 @@
     <string name="notif_install_success_title">Clone installed: %1$s</string>
     <string name="notif_install_success_text">The clone has been installed successfully. Launch it from the launcher or the Clones list.</string>
     <string name="notif_install_failed_title">Clone install failed: %1$s</string>
-    <string name="notif_install_failed_generic">CloniX could not complete the install.</string>
+    <string name="notif_install_failed_generic">تعذر إتمام تثبيت النسخة على الهاتف.</string>
 
     <!-- Clone steps surfaced in the notification/bus -->
-    <string name="clone_step_starting">Starting…</string>
+    <string name="clone_step_starting">جاري التحضير وبدء الاستنساخ…</string>
 
     <!-- Batch selection and actions -->
     <string name="action_select">Select</string>

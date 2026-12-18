@@ -21,6 +21,7 @@ const https = require('https');
 
 const ROOT = path.resolve(__dirname, '..');
 const BOT_ENV = path.resolve(ROOT, '..', 'Eplus-Bot-src', '.env.release');
+const BOT_ENV_LOCAL = path.resolve(ROOT, '..', 'Eplus-Bot-src', '.env.release.local');
 
 function loadDotEnv(fp) {
     if (!fp || !fs.existsSync(fp)) return;
@@ -36,6 +37,7 @@ function loadDotEnv(fp) {
     }
 }
 loadDotEnv(path.join(ROOT, '.env.release'));
+loadDotEnv(BOT_ENV_LOCAL);
 loadDotEnv(BOT_ENV);
 
 function parseArgs(argv) {

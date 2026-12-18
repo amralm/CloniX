@@ -32,6 +32,8 @@ class ClonePackageInstaller(private val context: Context) {
         signedBaseApk: File,
         signedSplitApks: List<File>,
         silent: Boolean,
+        appLabel: String = "",
+        origPackageName: String = ""
     ): InstallCommit {
         val packageInstaller = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(
@@ -64,6 +66,9 @@ class ClonePackageInstaller(private val context: Context) {
                 setPackage(context.packageName)
                 putExtra(CfConstants.EXTRA_MUTATED_PACKAGE, mutatedPackageName)
                 putExtra(CfConstants.EXTRA_SESSION_ID, sessionId)
+                putExtra("dev.cloneforge.EXTRA_SESSION_ID", sessionId)
+                if (appLabel.isNotBlank()) putExtra("dev.cloneforge.EXTRA_SESSION_LABEL", appLabel)
+                if (origPackageName.isNotBlank()) putExtra("dev.cloneforge.EXTRA_TARGET_PACKAGE", origPackageName)
             }
 
             // The system attachments EXTRA_STATUS to this PendingIntent, so it

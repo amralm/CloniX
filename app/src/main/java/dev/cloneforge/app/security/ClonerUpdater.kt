@@ -3,7 +3,9 @@ package dev.cloneforge.app.security
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -27,6 +29,34 @@ object ClonerUpdater {
     private const val MANIFEST_URL =
         "https://rewards-admin-panel-production.onrender.com/api/public/cloner/manifest"
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    @Volatile
+    private var pendingUpdateApk: File? = null
+
+    fun resumePendingUpdateIfPermitted(activity: Activity) {
+        val apk = pendingUpdateApk ?: return
+        if (!apk.exists()) {
+            pendingUpdateApk = null
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activity.packageManager.canRequestPackageInstalls()) {
+            return
+        }
+        pendingUpdateApk = null
+        launchSystemApkInstall(activity, apk)
+    }
+
+    private fun launchSystemApkInstall(activity: Activity, outApk: File) {
+        val uri = FileProvider.getUriForFile(
+            activity,
+            "${activity.packageName}.fileprovider",
+            outApk
+        )
+        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        activity.runOnUiThread { activity.startActivity(installIntent) }
+    }
 
     fun checkForUpdate(activity: Activity) {
         ioExecutor.execute {
@@ -135,16 +165,30 @@ object ClonerUpdater {
                     }
                     return@execute
                 }
-                val uri = FileProvider.getUriForFile(
-                    activity,
-                    "${activity.packageName}.fileprovider",
-                    outApk
-                )
-                val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, "application/vnd.android.package-archive")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activity.packageManager.canRequestPackageInstalls()) {
+                    val autoGranted = when {
+                        RootHelper.isRootAvailable() -> RootHelper.grantInstallUnknownAppsPermission(activity.packageName)
+                        ShizukuInstaller.isShizukuPermissionGranted() -> ShizukuInstaller.grantInstallUnknownAppsPermission(activity.packageName)
+                        else -> false
+                    }
+                    if (!autoGranted || !activity.packageManager.canRequestPackageInstalls()) {
+                        pendingUpdateApk = outApk
+                        activity.runOnUiThread {
+                            Toast.makeText(activity, "فعّل السماح بتثبيت التطبيقات لـ E-Plus Cloner لإكمال التحديث تلقائياً", Toast.LENGTH_LONG).show()
+                            val ok = runCatching {
+                                activity.startActivity(
+                                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}"))
+                                )
+                                true
+                            }.getOrDefault(false)
+                            if (!ok) {
+                                runCatching { activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)) }
+                            }
+                        }
+                        return@execute
+                    }
                 }
-                activity.runOnUiThread { activity.startActivity(installIntent) }
+                launchSystemApkInstall(activity, outApk)
             } catch (_: Throwable) {
                 activity.runOnUiThread {
                     Toast.makeText(activity, "تعذر تنزيل التحديث", Toast.LENGTH_SHORT).show()

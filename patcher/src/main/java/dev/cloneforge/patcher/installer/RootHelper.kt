@@ -297,6 +297,21 @@ object RootHelper {
         }.getOrDefault(false)
     }
 
+    /**
+     * Silently grants REQUEST_INSTALL_PACKAGES and POST_NOTIFICATIONS to [packageName] via root appops/pm.
+     */
+    fun grantInstallUnknownAppsPermission(packageName: String): Boolean {
+        if (!isValidPkg(packageName)) return false
+        return runCatching {
+            val suCmd = getSuCommand() ?: return false
+            val cmd = "cmd appops set '$packageName' REQUEST_INSTALL_PACKAGES allow 2>/dev/null; " +
+                "appops set '$packageName' REQUEST_INSTALL_PACKAGES allow 2>/dev/null; " +
+                "pm grant '$packageName' android.permission.POST_NOTIFICATIONS 2>/dev/null"
+            val (exitCode, _) = execSu(suCmd, cmd)
+            exitCode == 0
+        }.getOrDefault(false)
+    }
+
     @Volatile
     private var cachedSuPrefix: Array<String>? = null
 

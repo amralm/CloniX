@@ -34,9 +34,12 @@ import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.progressindicator.CircularProgressIndicator
+import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.textfield.MaterialAutoCompleteTextView
 import com.google.android.material.textfield.TextInputEditText
@@ -47,6 +50,7 @@ import dev.cloneforge.patcher.installer.RootHelper
 import dev.cloneforge.patcher.installer.ShizukuInstaller
 import rikka.shizuku.Shizuku
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -85,6 +89,16 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var toolbar: MaterialToolbar
     private lateinit var bottomNav: BottomNavigationView
+
+    // Live In-App Clone Progress Card Views
+    private lateinit var cardLiveCloneProgress: MaterialCardView
+    private lateinit var progCloneSpinner: CircularProgressIndicator
+    private lateinit var tvCloneProgTitle: TextView
+    private lateinit var tvCloneProgPct: TextView
+    private lateinit var btnCloneProgDismiss: View
+    private lateinit var barCloneProgress: LinearProgressIndicator
+    private lateinit var tvCloneProgStage: TextView
+    private lateinit var btnCloneProgOpenTab: MaterialButton
 
     // Tab Views
     private lateinit var tabAppsView: View
@@ -158,6 +172,17 @@ class MainActivity : AppCompatActivity() {
 
     private var allApps: List<AppItem> = emptyList()
     private var pendingRequest: PendingCloneRequest? = null
+    private var pendingDirectInstallEntries: List<CloneHistoryStore.CloneEntry> = emptyList()
+    private var awaitingUnknownSourcesReturn: Boolean = false
+
+    // Live Clone Progress State
+    private var cloneProgressTickerJob: Job? = null
+    private var cloneAutoHideJob: Job? = null
+    private var cloneJobStartedAtMs: Long = 0L
+    private var cloneDisplayedPct: Int = 0
+    private var cloneStageCeilingPct: Int = 9
+    private var cloneActiveIndexTracked: Int = -1
+    private var cloneProgressRunning: Boolean = false
 
     private val notifPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -165,6 +190,11 @@ class MainActivity : AppCompatActivity() {
                 pendingRequest = null
                 startCloneService(request)
             }
+        }
+
+    private val unknownAppSourcesLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            handleReturnFromUnknownSources()
         }
 
     private val shizukuBinderReceivedListener = Shizuku.OnBinderReceivedListener {
@@ -236,6 +266,24 @@ class MainActivity : AppCompatActivity() {
     private fun initViews() {
         toolbar = findViewById(R.id.toolbar_main)
         bottomNav = findViewById(R.id.bottom_navigation)
+
+        cardLiveCloneProgress = findViewById(R.id.card_live_clone_progress)
+        progCloneSpinner = findViewById(R.id.prog_clone_spinner)
+        tvCloneProgTitle = findViewById(R.id.tv_clone_prog_title)
+        tvCloneProgPct = findViewById(R.id.tv_clone_prog_pct)
+        btnCloneProgDismiss = findViewById(R.id.btn_clone_prog_dismiss)
+        barCloneProgress = findViewById(R.id.bar_clone_progress)
+        tvCloneProgStage = findViewById(R.id.tv_clone_prog_stage)
+        btnCloneProgOpenTab = findViewById(R.id.btn_clone_prog_open_tab)
+
+        btnCloneProgDismiss.setOnClickListener {
+            cloneProgressTickerJob?.cancel()
+            cloneAutoHideJob?.cancel()
+            cardLiveCloneProgress.isVisible = false
+        }
+        btnCloneProgOpenTab.setOnClickListener {
+            bottomNav.selectedItemId = R.id.nav_clones
+        }
 
         tabAppsView = findViewById(R.id.tab_apps_view)
         tabClonesView = findViewById(R.id.tab_clones_view)
@@ -554,8 +602,30 @@ class MainActivity : AppCompatActivity() {
             }
         } else {
             exitClonesSelectionMode()
-            for (item in installable) {
-                installCloneApk(item.entry)
+            val canInstallNow = Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()
+            if (canInstallNow) {
+                for (item in installable) {
+                    launchDirectApkViewIntent(File(item.entry.apkPath))
+                }
+            } else {
+                val entriesToInstall = installable.map { it.entry }
+                lifecycleScope.launch(Dispatchers.IO) {
+                    val grantedSilently = when {
+                        hasRoot -> RootHelper.grantInstallUnknownAppsPermission(packageName)
+                        hasShizuku -> ShizukuInstaller.grantInstallUnknownAppsPermission(packageName)
+                        else -> false
+                    }
+                    withContext(Dispatchers.Main) {
+                        if (grantedSilently && packageManager.canRequestPackageInstalls()) {
+                            for (entry in entriesToInstall) {
+                                launchDirectApkViewIntent(File(entry.apkPath))
+                            }
+                        } else {
+                            pendingDirectInstallEntries = entriesToInstall
+                            openUnknownAppSourcesScreen()
+                        }
+                    }
+                }
             }
         }
     }
@@ -867,15 +937,206 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun computeStageCeiling(pct: Int): Int = when {
+        pct < 10 -> 9
+        pct < 26 -> 24
+        pct < 40 -> 38
+        pct < 54 -> 52
+        pct < 66 -> 64
+        pct < 82 -> 80
+        pct < 94 -> 92
+        pct < 97 -> 96
+        else -> 99
+    }
+
+    private fun startCloneProgressTicker() {
+        cloneProgressTickerJob?.cancel()
+        cloneProgressTickerJob = lifecycleScope.launch {
+            var tickCount = 0
+            while (isActive && cloneProgressRunning) {
+                delay(1000L)
+                if (!cloneProgressRunning) break
+                tickCount++
+                if (tickCount % 2 == 1 && cloneDisplayedPct < cloneStageCeilingPct) {
+                    cloneDisplayedPct = (cloneDisplayedPct + 1).coerceAtMost(cloneStageCeilingPct)
+                    barCloneProgress.setProgressCompat(cloneDisplayedPct, true)
+                }
+                val elapsedSec = ((System.currentTimeMillis() - cloneJobStartedAtMs) / 1000L).coerceAtLeast(0L)
+                tvCloneProgPct.text = "${cloneDisplayedPct}% · ${elapsedSec}ث"
+            }
+        }
+    }
+
+    private fun beginImmediateCloneProgressUi(label: String, totalClones: Int) {
+        cloneAutoHideJob?.cancel()
+        cloneProgressRunning = true
+        cloneJobStartedAtMs = System.currentTimeMillis()
+        cloneDisplayedPct = 2
+        cloneStageCeilingPct = 9
+        cloneActiveIndexTracked = -1
+
+        cardLiveCloneProgress.isVisible = true
+        progCloneSpinner.isVisible = true
+        btnCloneProgDismiss.isVisible = false
+        btnCloneProgOpenTab.isVisible = true
+        tvCloneProgTitle.text = if (totalClones > 1) {
+            "جاري استنساخ $label ($totalClones نسخ)…"
+        } else {
+            "جاري استنساخ $label…"
+        }
+        tvCloneProgStage.text = "جاري بدء محرك الاستنساخ وتجهيز العزل…"
+        barCloneProgress.isIndeterminate = false
+        barCloneProgress.setProgressCompat(2, false)
+        tvCloneProgPct.text = "2% · 0ث"
+        startCloneProgressTicker()
+    }
+
+    private fun onCloneBusEventUi(event: CloneBus.CloneProgressEvent) {
+        cloneAutoHideJob?.cancel()
+        val labelBase = event.labelPrefix.ifBlank { event.targetPackage.ifBlank { "النسخة" } }
+        val cloneTitle = when {
+            event.totalClones > 1 && event.cloneIndex > 0 ->
+                "$labelBase (#${event.cloneIndex} — ${event.cloneIndex} من ${event.totalClones})"
+            event.cloneIndex > 0 -> "$labelBase #${event.cloneIndex}"
+            else -> labelBase
+        }
+
+        if (!event.finished) {
+            if (!cloneProgressRunning || cloneJobStartedAtMs == 0L) {
+                cloneJobStartedAtMs = System.currentTimeMillis()
+                cloneProgressRunning = true
+                startCloneProgressTicker()
+            }
+            if (event.cloneIndex > 0 && event.cloneIndex != cloneActiveIndexTracked && event.percent <= 12) {
+                cloneActiveIndexTracked = event.cloneIndex
+                cloneDisplayedPct = event.percent.coerceAtLeast(2)
+            } else if (event.percent > cloneDisplayedPct) {
+                cloneDisplayedPct = event.percent.coerceIn(2, 99)
+            }
+            cloneStageCeilingPct = computeStageCeiling(cloneDisplayedPct)
+
+            cardLiveCloneProgress.isVisible = true
+            progCloneSpinner.isVisible = true
+            btnCloneProgDismiss.isVisible = false
+            btnCloneProgOpenTab.isVisible = bottomNav.selectedItemId != R.id.nav_clones
+            tvCloneProgTitle.text = "جاري إنشاء: $cloneTitle"
+            tvCloneProgStage.text = event.message.ifBlank { "جاري معالجة وتجهيز حزمة النسخة…" }
+            barCloneProgress.isIndeterminate = false
+            barCloneProgress.setProgressCompat(cloneDisplayedPct, true)
+            val elapsedSec = ((System.currentTimeMillis() - cloneJobStartedAtMs) / 1000L).coerceAtLeast(0L)
+            tvCloneProgPct.text = "${cloneDisplayedPct}% · ${elapsedSec}ث"
+            return
+        }
+
+        renderClones()
+        val moreClonesStillRunning = CloneBus.activeJobRunning && event.totalClones > 1 && event.cloneIndex in 1 until event.totalClones
+        if (moreClonesStillRunning && event.success) {
+            tvCloneProgTitle.text = "اكتمل $cloneTitle — جاري تجهيز النسخة التالية…"
+            tvCloneProgStage.text = event.message
+            barCloneProgress.setProgressCompat(100, true)
+            tvCloneProgPct.text = "100%"
+            return
+        }
+
+        cloneProgressRunning = false
+        cloneProgressTickerJob?.cancel()
+        cardLiveCloneProgress.isVisible = true
+        progCloneSpinner.isVisible = false
+        btnCloneProgDismiss.isVisible = true
+        btnCloneProgOpenTab.isVisible = bottomNav.selectedItemId != R.id.nav_clones
+
+        if (event.success) {
+            cloneDisplayedPct = 100
+            barCloneProgress.isIndeterminate = false
+            barCloneProgress.setProgressCompat(100, true)
+            val elapsedSec = if (cloneJobStartedAtMs > 0L) {
+                ((System.currentTimeMillis() - cloneJobStartedAtMs) / 1000L).coerceAtLeast(1L)
+            } else 1L
+            tvCloneProgTitle.text = "اكتمل إنشاء وتثبيت: $cloneTitle"
+            tvCloneProgPct.text = "100% · ${elapsedSec}ث"
+            tvCloneProgStage.text = event.message.ifBlank { "النسخة جاهزة الآن داخل قائمة النسخ" }
+            cloneAutoHideJob = lifecycleScope.launch {
+                delay(9000L)
+                if (!cloneProgressRunning) {
+                    cardLiveCloneProgress.isVisible = false
+                }
+            }
+        } else {
+            tvCloneProgTitle.text = "تعذر إكمال استنساخ: $cloneTitle"
+            tvCloneProgPct.text = "تنبيه"
+            tvCloneProgStage.text = event.message.ifBlank { getString(R.string.notif_install_failed_generic) }
+        }
+    }
+
     private fun collectCloneBus() {
         lifecycleScope.launch {
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                CloneBus.events.collect { event ->
-                    if (event.finished) {
-                        renderClones()
+                CloneBus.latest.value?.let { latest ->
+                    if (CloneBus.activeJobRunning || !latest.finished) {
+                        onCloneBusEventUi(latest)
                     }
                 }
+                CloneBus.events.collect { event ->
+                    onCloneBusEventUi(event)
+                }
             }
+        }
+    }
+
+    private fun openUnknownAppSourcesScreen() {
+        awaitingUnknownSourcesReturn = true
+        Toast.makeText(
+            this,
+            "فعّل السماح بتثبيت التطبيقات لـ E-Plus Cloner وسيستكمل التثبيت تلقائياً فور رجوعك",
+            Toast.LENGTH_LONG
+        ).show()
+        val pkgIntent = Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:$packageName")
+        )
+        val launched = runCatching {
+            unknownAppSourcesLauncher.launch(pkgIntent)
+            true
+        }.getOrDefault(false)
+        if (!launched) {
+            val fallbackLaunched = runCatching {
+                unknownAppSourcesLauncher.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES))
+                true
+            }.getOrDefault(false)
+            if (!fallbackLaunched) {
+                awaitingUnknownSourcesReturn = false
+                Toast.makeText(this, R.string.toast_open_settings_failed, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun handleReturnFromUnknownSources() {
+        if (!awaitingUnknownSourcesReturn && pendingRequest == null && pendingDirectInstallEntries.isEmpty()) {
+            return
+        }
+        awaitingUnknownSourcesReturn = false
+        val canInstall = Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()
+        if (canInstall) {
+            val req = pendingRequest
+            if (req != null) {
+                pendingRequest = null
+                requestNotificationThenStart(req)
+                return
+            }
+            val directList = pendingDirectInstallEntries
+            if (directList.isNotEmpty()) {
+                pendingDirectInstallEntries = emptyList()
+                for (entry in directList) {
+                    launchDirectApkViewIntent(File(entry.apkPath))
+                }
+                return
+            }
+        } else if (pendingRequest != null || pendingDirectInstallEntries.isNotEmpty()) {
+            Snackbar.make(findViewById(R.id.ll_main_root), R.string.install_permission_rationale, Snackbar.LENGTH_INDEFINITE)
+                .setAction("تفعيل الصلاحية") {
+                    openUnknownAppSourcesScreen()
+                }
+                .show()
         }
     }
 
@@ -899,14 +1160,8 @@ class MainActivity : AppCompatActivity() {
         }
         renderClones()
         updateSettingsUi()
-        val request = pendingRequest
-        if (request != null && (request.rootInstall || request.shizukuInstall || packageManager.canRequestPackageInstalls())) {
-            pendingRequest = null
-            requestNotificationThenStart(request)
-        } else if (request != null && !packageManager.canRequestPackageInstalls()) {
-            pendingRequest = null
-            Snackbar.make(appRecycler, R.string.install_permission_rationale, Snackbar.LENGTH_LONG).show()
-        }
+        dev.cloneforge.app.security.ClonerUpdater.resumePendingUpdateIfPermitted(this)
+        handleReturnFromUnknownSources()
     }
 
     private fun loadInstalledApps() {
@@ -1346,17 +1601,40 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         } else {
-            val uri = androidx.core.content.FileProvider.getUriForFile(
-                this,
-                "$packageName.fileprovider",
-                apkFile
-            )
-            val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
+                launchDirectApkViewIntent(apkFile)
+            } else {
+                lifecycleScope.launch(Dispatchers.IO) {
+                    val grantedSilently = when {
+                        hasRoot -> RootHelper.grantInstallUnknownAppsPermission(packageName)
+                        hasShizuku -> ShizukuInstaller.grantInstallUnknownAppsPermission(packageName)
+                        else -> false
+                    }
+                    withContext(Dispatchers.Main) {
+                        if (grantedSilently && packageManager.canRequestPackageInstalls()) {
+                            launchDirectApkViewIntent(apkFile)
+                        } else {
+                            pendingDirectInstallEntries = listOf(entry)
+                            openUnknownAppSourcesScreen()
+                        }
+                    }
+                }
             }
-            startActivity(installIntent)
         }
+    }
+
+    private fun launchDirectApkViewIntent(apkFile: File) {
+        if (!apkFile.exists()) return
+        val uri = androidx.core.content.FileProvider.getUriForFile(
+            this,
+            "$packageName.fileprovider",
+            apkFile
+        )
+        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        startActivity(installIntent)
     }
 
     private fun confirmUninstall(entry: CloneHistoryStore.CloneEntry) {
@@ -1870,30 +2148,29 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun ensureInstallPermissionThenStart(request: PendingCloneRequest) {
-        if ((request.rootInstall && RootHelper.isRootAvailable()) ||
-            (request.shizukuInstall && ShizukuInstaller.isShizukuPermissionGranted())
-        ) {
+        val hasRoot = RootHelper.isRootAvailable()
+        val hasShizuku = ShizukuInstaller.isShizukuPermissionGranted()
+        if ((request.rootInstall && hasRoot) || (request.shizukuInstall && hasShizuku)) {
             requestNotificationThenStart(request)
             return
         }
 
-        if (!packageManager.canRequestPackageInstalls()) {
-            pendingRequest = request
-            Snackbar.make(appRecycler, R.string.install_permission_rationale, Snackbar.LENGTH_LONG)
-                .setAction(android.R.string.ok) {
-                    try {
-                        startActivity(
-                            Intent(
-                                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                Uri.parse("package:$packageName")
-                            )
-                        )
-                    } catch (t: Throwable) {
-                        Log.w(TAG, "no unknown-app settings entry", t)
-                        Toast.makeText(this, R.string.toast_open_settings_failed, Toast.LENGTH_LONG).show()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                val grantedSilently = when {
+                    hasRoot -> RootHelper.grantInstallUnknownAppsPermission(packageName)
+                    hasShizuku -> ShizukuInstaller.grantInstallUnknownAppsPermission(packageName)
+                    else -> false
+                }
+                withContext(Dispatchers.Main) {
+                    if (grantedSilently && packageManager.canRequestPackageInstalls()) {
+                        requestNotificationThenStart(request)
+                    } else {
+                        pendingRequest = request
+                        openUnknownAppSourcesScreen()
                     }
                 }
-                .show()
+            }
             return
         }
         requestNotificationThenStart(request)
@@ -1917,6 +2194,13 @@ class MainActivity : AppCompatActivity() {
             kickToActivation("يرجى تأكيد صلاحية المفتاح أولاً")
             return
         }
+        val progressLabel = when {
+            request.targetPackages.size == 1 && request.app != null ->
+                request.labelPrefix?.takeIf { it.isNotBlank() } ?: request.app.label
+            !request.labelPrefix.isNullOrBlank() -> request.labelPrefix
+            else -> "${request.targetPackages.size} تطبيقات"
+        }
+        beginImmediateCloneProgressUi(progressLabel, request.cloneCount * request.targetPackages.size)
         val intent = Intent(this, CloneService::class.java).apply {
             if (request.targetPackages.size == 1 && request.app != null) {
                 putExtra(CloneService.EXTRA_TARGET_PACKAGE, request.targetPackages[0])

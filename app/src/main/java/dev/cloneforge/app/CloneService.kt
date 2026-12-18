@@ -110,6 +110,21 @@ class CloneService : LifecycleService() {
                         defaultLabel(targetPackage)
                     }
 
+                    CloneBus.post(
+                        CloneBus.CloneProgressEvent(
+                            targetPackage = targetPackage,
+                            labelPrefix = effectivePrefix,
+                            cloneIndex = 1,
+                            totalClones = cloneCount,
+                            percent = 3,
+                            message = "جاري التحقق السحابي وحجز بصمة هاتف معزولة للنسخة…",
+                            finished = false,
+                            success = false,
+                            mutatedPackage = null,
+                            sessionId = -1
+                        )
+                    )
+
                     val ticket = dev.cloneforge.app.security.LicenseManager
                         .requestForgeTicket(applicationContext, targetPackage, cloneCount)
                     if (!ticket.ok) {
@@ -343,14 +358,15 @@ class CloneService : LifecycleService() {
         }
 
         withContext(Dispatchers.Main.immediate) {
+            val awaitingSystemConfirm = result.success && result.sessionId > 0 && !silent && !rootInstall && !shizukuInstall && !adbStageOnly
             CloneBus.post(CloneBus.CloneProgressEvent(
                 targetPackage = targetPackage,
                 labelPrefix = labelPrefix,
                 cloneIndex = index,
                 totalClones = cloneCount,
-                percent = 100,
+                percent = if (awaitingSystemConfirm) 97 else 100,
                 message = "$appTag${result.message}",
-                finished = true,
+                finished = !awaitingSystemConfirm,
                 success = result.success,
                 mutatedPackage = result.mutatedPackage,
                 sessionId = result.sessionId,

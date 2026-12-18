@@ -48,12 +48,12 @@ class CloneForgePipeline(
 
         private val ABI_PREFERENCE = CfConstants.PREFERRED_ABIS
 
-        private const val PROGRESS_INGEST = 5
-        private const val PROGRESS_MUTATE = 25
-        private const val PROGRESS_PAYLOAD = 50
-        private const val PROGRESS_ICON = 60
-        private const val PROGRESS_SIGN = 80
-        private const val PROGRESS_INSTALL = 95
+        private const val PROGRESS_INGEST = 10
+        private const val PROGRESS_MUTATE = 26
+        private const val PROGRESS_ICON = 54
+        private const val PROGRESS_PAYLOAD = 66
+        private const val PROGRESS_SIGN = 82
+        private const val PROGRESS_INSTALL = 94
         private const val PROGRESS_DONE = 100
     }
 
@@ -79,7 +79,7 @@ class CloneForgePipeline(
             // ------------------------------------------------------------
             // Phase 1: Ingestion (spec 2)
             // ------------------------------------------------------------
-            progress(PROGRESS_INGEST, String.format(Locale.US, "Ingesting %s", targetPackage))
+            progress(PROGRESS_INGEST, "1/6 قراءة حزم التطبيق الأصلي وفحص ملفات التقسيم…")
             val bundle = ApkIngestor(context).ingestInstalledPackage(targetPackage, cloneIndex)
             stagingDir = bundle.stagingDir
 
@@ -93,7 +93,7 @@ class CloneForgePipeline(
             // ------------------------------------------------------------
             // Phase 2: Manifest + resources.arsc mutation (spec 3)
             // ------------------------------------------------------------
-            progress(PROGRESS_MUTATE, "Mutating manifest")
+            progress(PROGRESS_MUTATE, "2/6 عزل اسم الحزمة ومسارات البيانات والصلاحيات…")
             val mutator = ManifestAndArscMutator()
             val mutation = mutator.mutateBaseApk(
                 baseApkFile = bundle.baseApk,
@@ -123,7 +123,7 @@ class CloneForgePipeline(
             // ------------------------------------------------------------
             // Phase 3: Assemble payload directory (spec 4, 6.2)
             // ------------------------------------------------------------
-            progress(35, "Assembling compat runtime payload")
+            progress(40, "3/6 تجهيز محرك العزل وبصمة الجهاز المستقلة…")
             val payloadDir = File(stagingDir, "payload")
             val payloadDex = writeRuntimePayloadDex(payloadDir)
             val configJson = buildConfigJson(
@@ -141,7 +141,7 @@ class CloneForgePipeline(
             // ------------------------------------------------------------
             // Phase 4: Icon hue shift + payload injection (spec 4.1 / 6.2 / 7.1)
             // ------------------------------------------------------------
-            progress(PROGRESS_ICON, "Applying launcher icon adjustments")
+            progress(PROGRESS_ICON, "4/6 تخصيص لون ورقم الأيقونة المستقلة…")
             val effectiveHue = if (hueShiftDeg < 0f) {
                 // Auto mode: rotate 120 degrees per clone instance.
                 (cloneIndex.coerceAtLeast(0) % 30) * CfConstants.DEFAULT_HUE_DEG
@@ -156,7 +156,7 @@ class CloneForgePipeline(
                 }
             }
 
-            progress(PROGRESS_PAYLOAD, "Injecting runtime payload")
+            progress(PROGRESS_PAYLOAD, "5/6 حقن طبقات الحماية ودمج ملفات التشغيل…")
             val injectedBase = File(stagingDir, "base.injected.apk")
             val extraAssets = LinkedHashMap<String, File>().apply {
                 put(CfConstants.APK_ASSET_CONFIG, configJson)
@@ -184,7 +184,7 @@ class CloneForgePipeline(
             // ------------------------------------------------------------
             // Phase 5: V1/V2/V3 signing with persistent per-target key (spec 7.2)
             // ------------------------------------------------------------
-            progress(PROGRESS_SIGN, "Signing clone APK")
+            progress(PROGRESS_SIGN, "6/6 محاذاة وتوقيع حزمة النسخة رقمياً (V2/V3)…")
             val engine = ApkAlignAndSignEngine(File(context.filesDir, "cloneforge/keystore"))
             val aliasKey = aliasForPkg(bundle.originalPackageName)
             val signerConfig = engine.getOrCreateSignerConfig(aliasKey)
@@ -213,7 +213,7 @@ class CloneForgePipeline(
             // ------------------------------------------------------------
             // Phase 6: Atomic multi-APK install session, Root, or Shizuku (spec 7.3)
             // ------------------------------------------------------------
-            progress(PROGRESS_INSTALL, "Installing…")
+            progress(PROGRESS_INSTALL, "جاري تثبيت النسخة على الهاتف…")
             val rootSuccess = if (useRoot) {
                 dev.cloneforge.patcher.installer.RootHelper.installApk(savedBaseApk, savedSplits)
             } else false
@@ -225,11 +225,11 @@ class CloneForgePipeline(
             var finalApkReportPath = savedBaseApk.absolutePath
             val sessionId = when {
                 rootSuccess -> {
-                    progress(PROGRESS_DONE, "Clone installed silently via root")
+                    progress(PROGRESS_DONE, "اكتمل تثبيت النسخة صامتاً عبر الروت")
                     -100
                 }
                 shizukuSuccess -> {
-                    progress(PROGRESS_DONE, "Clone installed silently via Shizuku")
+                    progress(PROGRESS_DONE, "اكتمل تثبيت النسخة صامتاً عبر شيزوكو")
                     -200
                 }
                 adbStageOnly -> {
@@ -243,7 +243,7 @@ class CloneForgePipeline(
                         sp.copyTo(File(adbDir, "split_$sIdx.apk"), overwrite = true)
                     }
                     finalApkReportPath = adbDir.absolutePath
-                    progress(PROGRESS_DONE, "Clone staged for silent ADB installation")
+                    progress(PROGRESS_DONE, "تم تجهيز النسخة للتثبيت التلقائي عبر USB")
                     -300
                 }
                 else -> {
@@ -251,18 +251,20 @@ class CloneForgePipeline(
                         mutatedPackageName = mutatedPackage,
                         signedBaseApk = savedBaseApk,
                         signedSplitApks = savedSplits,
-                        silent = silent
+                        silent = silent,
+                        appLabel = appLabel,
+                        origPackageName = targetPackage
                     )
-                    progress(PROGRESS_DONE, "Clone installation session committed")
+                    progress(96, "جاري فتح نافذة التثبيت — وافِق على التثبيت لإتمام العملية…")
                     commit.sessionId
                 }
             }
 
             val installMsg = when {
-                rootSuccess -> "Clone $mutatedPackage installed successfully via root"
-                shizukuSuccess -> "Clone $mutatedPackage installed successfully via Shizuku"
-                adbStageOnly -> "Clone $mutatedPackage staged for silent ADB install"
-                else -> "Clone $mutatedPackage ready and installation session committed"
+                rootSuccess -> "تم إنشاء وتثبيت $appLabel بنجاح (روت)"
+                shizukuSuccess -> "تم إنشاء وتثبيت $appLabel بنجاح (شيزوكو)"
+                adbStageOnly -> "تم تجهيز $appLabel للتثبيت عبر البوت"
+                else -> "النسخة جاهزة — وافِق على نافذة التثبيت من أندرويد"
             }
 
             return CloneResult(

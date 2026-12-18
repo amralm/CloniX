@@ -28,7 +28,15 @@ class InstallStatusReceiver : BroadcastReceiver() {
         val notifications = NotificationManagerCompat.from(pkgContext)
 
         val sessionId = intent.getIntExtra(EXTRA_SESSION_ID, -1)
-        val appLabel = intent.getStringExtra(EXTRA_SESSION_LABEL).orEmpty()
+            .takeIf { it > 0 }
+            ?: intent.getIntExtra("session_id", -1).takeIf { it > 0 }
+            ?: intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
+        val mutatedPkg = intent.getStringExtra("mutated_pkg")
+            ?: intent.getStringExtra(PackageInstaller.EXTRA_OTHER_PACKAGE_NAME)
+        val appLabel = intent.getStringExtra(EXTRA_SESSION_LABEL)
+            ?.takeIf { it.isNotBlank() }
+            ?: mutatedPkg.orEmpty()
+        val targetPkg = intent.getStringExtra(EXTRA_TARGET_PACKAGE).orEmpty()
         val notifId = if (sessionId > 0) 5000 + sessionId % 10_000 else ID_FALLBACK
 
         when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, Int.MIN_VALUE)) {
@@ -45,6 +53,20 @@ class InstallStatusReceiver : BroadcastReceiver() {
                         Log.w(TAG, "cannot open install confirm dialog", t)
                     }
                 }
+                CloneBus.post(
+                    CloneBus.CloneProgressEvent(
+                        targetPackage = targetPkg,
+                        labelPrefix = appLabel,
+                        cloneIndex = 0,
+                        totalClones = 0,
+                        percent = 98,
+                        message = "بانتظار موافقتك على نافذة التثبيت من أندرويد…",
+                        finished = false,
+                        success = false,
+                        mutatedPackage = mutatedPkg,
+                        sessionId = sessionId
+                    )
+                )
                 post(
                     notifications,
                     notifId,
@@ -76,16 +98,15 @@ class InstallStatusReceiver : BroadcastReceiver() {
                 )
                 CloneBus.post(
                     CloneBus.CloneProgressEvent(
-                        targetPackage = intent.getStringExtra(EXTRA_TARGET_PACKAGE).orEmpty(),
+                        targetPackage = targetPkg,
                         labelPrefix = appLabel,
                         cloneIndex = 0,
                         totalClones = 0,
                         percent = 100,
-                        message = pkgContext.getString(R.string.notif_install_success_title, appLabel),
+                        message = "اكتمل تثبيت النسخة ($appLabel) بنجاح",
                         finished = true,
                         success = true,
-                        mutatedPackage =
-                            intent.getStringExtra(PackageInstaller.EXTRA_OTHER_PACKAGE_NAME),
+                        mutatedPackage = mutatedPkg,
                         sessionId = sessionId
                     )
                 )
