@@ -6,6 +6,17 @@ on:
     tags: [ 'v*' ]
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_r2:
+        description: 'Upload signed APK directly from Cloud to Cloudflare R2 & activate on Render'
+        required: false
+        default: false
+        type: boolean
+      changelog:
+        description: 'Pipe-separated (|) Arabic changelog for Render/Bot manifest'
+        required: false
+        default: ''
+        type: string
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -81,3 +92,26 @@ jobs:
         with:
           files: app/build/outputs/apk/release/*.apk
           generate_release_notes: true
+
+      - name: Cloud Publish to Cloudflare R2 & Activate on Render (Zero Local Upload)
+        if: ${{ (startsWith(github.ref, 'refs/tags/v') || inputs.publish_r2 == true) && secrets.R2_ACCESS_KEY_ID != '' }}
+        env:
+          LICENSE_SERVER_URL: ${{ secrets.LICENSE_SERVER_URL }}
+          LICENSE_ADMIN_KEY: ${{ secrets.LICENSE_ADMIN_KEY }}
+          R2_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT_URL }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_RELEASES_BUCKET: ${{ secrets.R2_RELEASES_BUCKET }}
+          R2_RELEASES_PUBLIC_URL: ${{ secrets.R2_RELEASES_PUBLIC_URL }}
+          INPUT_CHANGELOG: ${{ inputs.changelog }}
+        run: |
+          VER=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
+          CODE=$(grep -oP 'versionCode\s*=\s*\K[0-9]+' app/build.gradle.kts)
+          APK_SRC=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
+          mkdir -p releases
+          cp "$APK_SRC" "releases/E-Plus-Cloner-v${VER}.apk"
+          if [ -n "$INPUT_CHANGELOG" ]; then
+            node scripts/publish-cloner-release.js --version "$VER" --code "$CODE" --changelog "$INPUT_CHANGELOG"
+          else
+            node scripts/publish-cloner-release.js --version "$VER" --code "$CODE"
+          fi
