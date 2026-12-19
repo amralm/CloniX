@@ -850,11 +850,11 @@ class MainActivity : AppCompatActivity() {
                 when (result.status) {
                     dev.cloneforge.app.security.ClonerUpdater.UpdateCheckStatus.UPDATE_AVAILABLE -> {
                         tvUpdateStatus.text = "يتوفر تحديث جديد: v${result.latestVersion}"
-                        tvUpdateStatus.setTextColor(Color.parseColor("#38BDF8"))
+                        tvUpdateStatus.setTextColor(Color.parseColor("#34D399"))
                     }
                     dev.cloneforge.app.security.ClonerUpdater.UpdateCheckStatus.UP_TO_DATE -> {
                         tvUpdateStatus.text = "✓ ${result.message}"
-                        tvUpdateStatus.setTextColor(Color.parseColor("#22C55E"))
+                        tvUpdateStatus.setTextColor(Color.parseColor("#34D399"))
                         Toast.makeText(this, result.message, Toast.LENGTH_SHORT).show()
                     }
                     dev.cloneforge.app.security.ClonerUpdater.UpdateCheckStatus.ERROR -> {
@@ -913,8 +913,8 @@ class MainActivity : AppCompatActivity() {
                     when {
                         hasShizukuGranted -> {
                             tvShizukuStatus.text = getString(R.string.shizuku_status_authorized)
-                            tvShizukuStatus.setTextColor(Color.parseColor("#4CAF50"))
-                            ivShizukuStatusIcon.imageTintList = ColorStateList.valueOf(Color.parseColor("#4CAF50"))
+                            tvShizukuStatus.setTextColor(Color.parseColor("#34D399"))
+                            ivShizukuStatusIcon.imageTintList = ColorStateList.valueOf(Color.parseColor("#34D399"))
                             switchPrefShizuku.isEnabled = true
                             switchPrefShizuku.isChecked = prefs.isShizukuInstallEnabled
                         }
@@ -936,8 +936,8 @@ class MainActivity : AppCompatActivity() {
 
                     if (hasRoot) {
                         tvRootStatus.text = getString(R.string.root_status_granted)
-                        tvRootStatus.setTextColor(Color.parseColor("#4CAF50"))
-                        ivRootStatusIcon.imageTintList = ColorStateList.valueOf(Color.parseColor("#4CAF50"))
+                        tvRootStatus.setTextColor(Color.parseColor("#34D399"))
+                        ivRootStatusIcon.imageTintList = ColorStateList.valueOf(Color.parseColor("#34D399"))
                         switchPrefRoot.isEnabled = true
                         switchPrefRoot.isChecked = prefs.isRootInstallEnabled
                     } else {

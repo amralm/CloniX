@@ -157,7 +157,11 @@ class CloneAdapter(
             labelView.text = entry.cloneLabel
             pkgView.text = entry.clonePackage
 
-            val primaryColor = ContextCompat.getColor(itemView.context, R.color.cf_primary)
+            val primaryColor = com.google.android.material.color.MaterialColors.getColor(
+                itemView,
+                androidx.appcompat.R.attr.colorPrimary,
+                ContextCompat.getColor(itemView.context, R.color.cf_primary)
+            )
             if (entry.boundEmail.isNotBlank()) {
                 val batchTag = if (entry.batchNumber > 0) " · باتش ${entry.batchNumber}" else ""
                 accountBadgeView.text = "${entry.boundEmail}$batchTag"
@@ -187,11 +191,7 @@ class CloneAdapter(
             val modelPrefix = entry.deviceModelSummary.takeIf { it.isNotBlank() }?.let { "$it · " }.orEmpty()
             isolationBadgeView.text = "$modelPrefix$statusLabel"
             isolationBadgeView.setTextColor(
-                when {
-                    !isInstalled -> Color.GRAY
-                    entry.isQuarantined -> Color.parseColor("#22C55E")
-                    else -> primaryColor
-                }
+                if (!isInstalled) Color.GRAY else Color.parseColor("#34D399")
             )
 
             val iconKey = if (isInstalled) entry.clonePackage else entry.originalPackage
