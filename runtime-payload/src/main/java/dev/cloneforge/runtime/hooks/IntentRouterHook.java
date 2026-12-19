@@ -154,6 +154,29 @@ public final class IntentRouterHook {
     // ---------------------------------------------------------------------------------------------
     @SuppressLint({"PrivateApi", "DiscouragedPrivateApi"})
     private static boolean hookActivityTaskManager(String originalPkg, String clonePkg) throws Exception {
+        // Shape 1 (Android 10-16): android.app.ActivityTaskManager.IActivityTaskManagerSingleton
+        try {
+            Class<?> atmClass = Class.forName("android.app.ActivityTaskManager");
+            Field singletonField = findField(atmClass, "IActivityTaskManagerSingleton");
+            if (singletonField != null) {
+                Object singleton = singletonField.get(null);
+                Object real = extractSingletonValue(singleton);
+                if (real != null) {
+                    Class<?>[] ifaces = pickInterfaces(real);
+                    if (ifaces != null && ifaces.length > 0) {
+                        Object proxy = Proxy.newProxyInstance(ifaces[0].getClassLoader(),
+                                ifaces,
+                                new IntentRewriteHandler(originalPkg, clonePkg, real));
+                        writeSingletonValue(singleton, proxy);
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "ActivityTaskManager.IActivityTaskManagerSingleton hook failed: " + t.getMessage());
+        }
+
+        // Shape 2 (Legacy fallback): ActivityThread.sActivityTaskManager / sATM
         Class<?> activityThread = Class.forName("android.app.ActivityThread");
         Object thread = activityThread.getDeclaredMethod("currentActivityThread").invoke(null);
         if (thread == null) {
