@@ -40,6 +40,17 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Build upstream LSPlant master (Android 16-18 support) to mavenLocal
+        run: |
+          rm -rf /tmp/lsplant-src
+          git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/LSPosed/LSPlant.git /tmp/lsplant-src
+          cd /tmp/lsplant-src
+          chmod +x gradlew
+          ./gradlew :lsplant:publishLsplantPublicationToMavenLocal -x test -x signLsplantPublication --no-daemon --stacktrace
+          LSPLANT_VER=$(ls -1 ~/.m2/repository/org/lsposed/lsplant/lsplant/ | grep -v maven-metadata | sort -V | tail -n 1)
+          echo "LSPLANT_LOCAL_VER=$LSPLANT_VER" >> "$GITHUB_ENV"
+          echo "Built upstream LSPlant master version: $LSPLANT_VER"
+
       - name: Build runtime payload + native bridge
         run: gradle :runtime-payload:assembleRelease :native-bridge:assembleRelease --stacktrace
 

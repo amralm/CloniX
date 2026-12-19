@@ -39,6 +39,11 @@ android {
 
 dependencies {
     implementation(libs.shadowhook)
-    implementation(libs.lsplant)
+    val localLsplantVer = System.getenv("LSPLANT_LOCAL_VER")?.takeIf { it.isNotBlank() }
+    if (localLsplantVer != null) {
+        implementation("org.lsposed.lsplant:lsplant:$localLsplantVer")
+    } else {
+        implementation(libs.lsplant)
+    }
     implementation(libs.xdl)
 }
