@@ -169,6 +169,9 @@ async function main() {
             changelog: String(args.changelog || 'تصميم جديد بالفضي البلاتيني مع اللمسة الزمردية|إضافة بطاقة حول البرنامج وزر التحقق من آخر التحديثات|إضافة زر Remove للمسح النهائي للنسخ|تحصين شامل ضد الانهيارات على أندرويد 14–16 وتحسين الأداء').split('|')
         });
         console.log(`[CLONER-PUBLISH] Server publish HTTP ${res.status}:`, res.body.slice(0, 240));
+        if (res.status < 200 || res.status >= 300) {
+            throw new Error(`Server publish failed with HTTP ${res.status}`);
+        }
     }
 }
 
