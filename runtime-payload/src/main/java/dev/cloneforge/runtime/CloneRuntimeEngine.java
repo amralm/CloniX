@@ -420,6 +420,10 @@ public final class CloneRuntimeEngine {
     /** Loads libcloneforge_core.so and invokes the native init, sweeping all failures. */
     private static void ensureNativeLoaded() {
         try {
+            try {
+                System.loadLibrary("xdl");
+            } catch (Throwable ignored) {
+            }
             System.loadLibrary("cloneforge_core");
             String orig = sConfig.origPkg != null ? sConfig.origPkg : "";
             String clone = sConfig.clonePkg != null ? sConfig.clonePkg : "";

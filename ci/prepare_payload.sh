@@ -30,7 +30,16 @@ mkdir -p "$WORK/dexout"
 "$D8" --release --lib "$ANDROID_JAR" --output "$WORK/dexout" "${JARS[@]}"
 mv "$WORK/dexout/classes.dex" "$ASSETS/runtime-payload.dex"
 
-# 3. Copy native libs
+# 3. Copy native libs (from both AAR and merged_native_libs so transitive prefab .so like libxdl.so / libshadowhook.so are included)
+MERGED_LIBS="$ROOT/native-bridge/build/intermediates/merged_native_libs/release/mergeReleaseNativeLibs/out/lib"
+if [ -d "$MERGED_LIBS" ]; then
+  for abi_dir in "$MERGED_LIBS"/*/; do
+    [ -d "$abi_dir" ] || continue
+    abi="$(basename "$abi_dir")"
+    mkdir -p "$ASSETS/native/$abi"
+    cp "$abi_dir"/*.so "$ASSETS/native/$abi/" 2>/dev/null || true
+  done
+fi
 if [ -f "$AAR_NATIVE" ]; then
   unzip -o -q "$AAR_NATIVE" 'jni/*' -d "$WORK/jniroot"
   for abi_dir in "$WORK/jniroot"/jni/*/; do

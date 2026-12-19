@@ -40,4 +40,5 @@ android {
 dependencies {
     implementation(libs.shadowhook)
     implementation(libs.lsplant)
+    implementation(libs.xdl)
 }

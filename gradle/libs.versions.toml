@@ -12,6 +12,7 @@ arsclib = "V1.4.0"
 bouncycastle = "1.78.1"
 lsplant = "6.4"
 shadowhook = "2.0.1"
+xdl = "2.4.0"
 coroutines = "1.8.1"
 shizuku = "13.1.5"
 junit = "4.13.2"
@@ -30,6 +31,7 @@ arsclib = { group = "com.github.REAndroid", name = "ARSCLib", version.ref = "ars
 bouncycastle = { group = "org.bouncycastle", name = "bcprov-jdk18on", version.ref = "bouncycastle" }
 lsplant = { group = "org.lsposed.lsplant", name = "lsplant", version.ref = "lsplant" }
 shadowhook = { group = "com.bytedance.android", name = "shadowhook", version.ref = "shadowhook" }
+xdl = { group = "io.github.hexhacking", name = "xdl", version.ref = "xdl" }
 coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 androidx-annotation = { group = "androidx.annotation", name = "annotation", version = "1.9.1" }
 shizuku-api = { group = "dev.rikka.shizuku", name = "api", version.ref = "shizuku" }

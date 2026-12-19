@@ -12,6 +12,7 @@ add_link_options(
 
 find_package(shadowhook REQUIRED CONFIG)
 find_package(lsplant REQUIRED CONFIG)
+find_package(xdl REQUIRED CONFIG)
 
 add_library(
     cloneforge_core
@@ -24,6 +25,7 @@ target_link_libraries(
     cloneforge_core
     shadowhook::shadowhook
     lsplant::lsplant
+    xdl::xdl
     android
     log
 )

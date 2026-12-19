@@ -55,6 +55,7 @@
 #include <vector>
 
 #include <lsplant.hpp>
+#include <xdl.h>
 #include "shadowhook.h"
 
 #define LOG_TAG "CloneForgeNative"
@@ -338,48 +339,78 @@ private:
 
 static std::once_flag g_art_once;
 static ArtElfResolver* g_art_elf = nullptr;
+static void* g_xdl_art = nullptr;
 static uintptr_t g_art_base = 0;
 static bool g_art_ready = false;
 
-/** Collects the raw symbol address (base-relative st_value); resolver-ready check flags. */
-static void* resolveArtSymbol(std::string_view symbol) {
+static void ensureArtInitialized() {
     std::call_once(g_art_once, []() {
+        // 1. Primary resolver: xDL (reads .dynsym, .symtab, AND decompresses XZ .gnu_debugdata
+        //    MiniDebugInfo on stripped Android 12-16 libart.so!).
+        g_xdl_art = xdl_open("libart.so", XDL_TRY_FORCE_LOAD);
+        if (g_xdl_art != nullptr) {
+            LOGI("lsplant: xdl_open(libart.so) succeeded (%p)", g_xdl_art);
+        } else {
+            LOGW("lsplant: xdl_open(libart.so) failed, falling back to /proc/self/maps ELF reader");
+        }
+
+        // 2. Secondary fallback: direct ELF mapper for prefix queries & legacy devices.
         std::string path;
         uintptr_t base = 0;
-        if (!findLibartBase(&path, &base)) {
-            LOGE("lsplant: libart.so not found in /proc/self/maps");
-            return;
-        }
-        auto* elf = new (std::nothrow) ArtElfResolver();
-        if (elf == nullptr || !elf->Open(path.c_str())) {
-            delete elf;
-            return;
-        }
-        g_art_elf = elf;
-        g_art_base = base;
-        g_art_ready = true;
-        LOGI("lsplant: libart.so resolved (base=0x%" PRIxPTR ", path=%s)", base, path.c_str());
-    });
-    if (!g_art_ready || g_art_elf == nullptr) {
-        return nullptr;
-    }
-    void* rel = g_art_elf->Find(std::string(symbol).c_str());
-    if (rel == nullptr) {
-        // Android 14+ compatibility:
-        // art::jit::JitCodeCache::GarbageCollectCache(Thread*) was replaced by
-        // art::jit::JitCodeCache::DoCollection(Thread*). Both have identical signature (Thread*).
-        if (symbol == "_ZN3art3jit12JitCodeCache19GarbageCollectCacheEPNS_6ThreadE") {
-            rel = g_art_elf->Find("_ZN3art3jit12JitCodeCache12DoCollectionEPNS_6ThreadE");
-            if (rel != nullptr) {
-                LOGI("lsplant: resolveArtSymbol redirected GarbageCollectCache -> DoCollection (%p)", rel);
-                return reinterpret_cast<void*>(g_art_base + reinterpret_cast<uintptr_t>(rel));
+        if (findLibartBase(&path, &base)) {
+            auto* elf = new (std::nothrow) ArtElfResolver();
+            if (elf != nullptr && elf->Open(path.c_str())) {
+                g_art_elf = elf;
+                g_art_base = base;
+                LOGI("lsplant: libart.so ELF fallback resolved (base=0x%" PRIxPTR ", path=%s)", base, path.c_str());
+            } else {
+                delete elf;
             }
         }
-        LOGW("lsplant: resolveArtSymbol failed for %s", std::string(symbol).c_str());
+        g_art_ready = (g_xdl_art != nullptr) || (g_art_elf != nullptr);
+    });
+}
+
+static void* lookupExactArtSymbol(const char* name) {
+    if (name == nullptr || name[0] == '\0') return nullptr;
+    if (g_xdl_art != nullptr) {
+        void* addr = xdl_dsym(g_xdl_art, name, nullptr);
+        if (addr != nullptr) return addr;
+        addr = xdl_sym(g_xdl_art, name, nullptr);
+        if (addr != nullptr) return addr;
+    }
+    if (g_art_elf != nullptr) {
+        void* rel = g_art_elf->Find(name);
+        if (rel != nullptr) {
+            return reinterpret_cast<void*>(g_art_base + reinterpret_cast<uintptr_t>(rel));
+        }
+    }
+    return nullptr;
+}
+
+/** Resolves an internal ART symbol via xDL (.gnu_debugdata) with ELF fallback. */
+static void* resolveArtSymbol(std::string_view symbol) {
+    ensureArtInitialized();
+    if (!g_art_ready || symbol.empty()) {
         return nullptr;
     }
-    LOGI("lsplant: resolveArtSymbol succeeded for %s", std::string(symbol).c_str());
-    return reinterpret_cast<void*>(g_art_base + reinterpret_cast<uintptr_t>(rel));
+    std::string symStr(symbol);
+    void* addr = lookupExactArtSymbol(symStr.c_str());
+    if (addr == nullptr) {
+        // Android 14-16 compatibility:
+        // art::jit::JitCodeCache::GarbageCollectCache(Thread*) -> DoCollection(Thread*).
+        if (symbol == "_ZN3art3jit12JitCodeCache19GarbageCollectCacheEPNS_6ThreadE") {
+            addr = lookupExactArtSymbol("_ZN3art3jit12JitCodeCache12DoCollectionEPNS_6ThreadE");
+            if (addr != nullptr) {
+                LOGI("lsplant: resolveArtSymbol redirected GarbageCollectCache -> DoCollection (%p)", addr);
+                return addr;
+            }
+        }
+        LOGW("lsplant: resolveArtSymbol failed for %s", symStr.c_str());
+        return nullptr;
+    }
+    LOGI("lsplant: resolveArtSymbol succeeded for %s (%p)", symStr.c_str(), addr);
+    return addr;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -392,16 +423,23 @@ static bool g_lsplant_ok = false;
 
 static void applyNativeHiddenApiExemptions(JNIEnv* env) {
     if (env == nullptr) return;
-    // Ensure libart is parsed
-    resolveArtSymbol("");
-    if (!g_art_ready || g_art_elf == nullptr) return;
+    ensureArtInitialized();
+    if (!g_art_ready) return;
 
-    void* rel = g_art_elf->FindPrefix("_ZN3artL32VMRuntime_setHiddenApiExemptions");
-    if (rel == nullptr) {
+    void* abs_addr = lookupExactArtSymbol("_ZN3artL32VMRuntime_setHiddenApiExemptionsEP7_JNIEnvP7_jclassP13_jobjectArray");
+    if (abs_addr == nullptr) {
+        abs_addr = lookupExactArtSymbol("_ZN3artL32VMRuntime_setHiddenApiExemptionsP7_JNIEnvP7_jclassP13_jobjectArray");
+    }
+    if (abs_addr == nullptr && g_art_elf != nullptr) {
+        void* rel = g_art_elf->FindPrefix("_ZN3artL32VMRuntime_setHiddenApiExemptions");
+        if (rel != nullptr) {
+            abs_addr = reinterpret_cast<void*>(g_art_base + reinterpret_cast<uintptr_t>(rel));
+        }
+    }
+    if (abs_addr == nullptr) {
         LOGW("lsplant: VMRuntime_setHiddenApiExemptions not found in libart.so");
         return;
     }
-    void* abs_addr = reinterpret_cast<void*>(g_art_base + reinterpret_cast<uintptr_t>(rel));
     using set_exemptions_fn = void (*)(JNIEnv*, jclass, jobjectArray);
     auto fn = reinterpret_cast<set_exemptions_fn>(abs_addr);
 
