@@ -26,4 +26,6 @@ rootProject.name = "CloneForge"
 include(":app")
 include(":patcher")
 include(":runtime-payload")
-include(":native-bridge")
+if (providers.gradleProperty("skipNativeBridge").orNull != "true") {
+    include(":native-bridge")
+}

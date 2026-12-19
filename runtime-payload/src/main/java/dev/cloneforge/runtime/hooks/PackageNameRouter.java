@@ -211,43 +211,7 @@ public final class PackageNameRouter {
                 }
             }
         }
-        String caller = firstRealCaller();
-        if (caller != null && isSystemClassName(caller)
-                && !caller.equals("android.content.ContextWrapper")
-                && !caller.equals("android.app.ContextImpl")) {
-            return sClonePkg;
-        }
         return sOrigPkg;
-    }
-
-    /**
-     * Walks the current stack skipping stack[0] (getStackTrace itself), our payload frames,
-     * the LSPlant generated stub, and ContextImpl/ContextWrapper getPackageName self frames;
-     * returns the first remaining frame's class or null.
-     */
-    private static String firstRealCaller() {
-        try {
-            StackTraceElement[] stack = Thread.currentThread().getStackTrace();
-            for (int i = 1; i < stack.length; i++) {
-                StackTraceElement frame = stack[i];
-                String cls = frame.getClassName();
-                String method = frame.getMethodName();
-                if (cls == null || isIgnoredFrame(cls)) {
-                    continue;
-                }
-                if (cls.equals("android.app.ContextImpl")
-                        && ("getPackageName".equals(method) || "getOpPackageName".equals(method) || "getBasePackageName".equals(method))) {
-                    continue;
-                }
-                if (cls.equals("android.content.ContextWrapper")
-                        && ("getPackageName".equals(method) || "getOpPackageName".equals(method) || "getBasePackageName".equals(method))) {
-                    continue;
-                }
-                return cls;
-            }
-        } catch (Throwable ignored) {
-        }
-        return null;
     }
 
     private static boolean isIgnoredFrame(String className) {

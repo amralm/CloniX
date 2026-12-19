@@ -20,6 +20,7 @@ object CloudAccountsStore {
     private const val KEY_ACCOUNTS_JSON = "accounts_json"
     private const val KEY_ACCOUNTS_VERSION = "accounts_version"
     private const val KEY_LAST_SYNC_MS = "last_sync_ms"
+    private val storeLock = Any()
 
     data class CloudAccountItem(
         val email: String,
@@ -75,30 +76,36 @@ object CloudAccountsStore {
     fun syncFromCloudAndDevice(context: Context): SyncOutcome {
         val history = CloneHistoryStore(context)
         var cloudFetched = false
-        var version = getAccountsVersion(context)
-        val mergedByEmail = LinkedHashMap<String, CloudAccountItem>()
-
-        for (existing in getOrderedAccounts(context)) {
-            mergedByEmail[existing.email.lowercase()] = existing
-        }
-
-        // 1. Pull live cloud accounts if /api/cloner/accounts is active on server
+        // 1. Pull live cloud accounts (network I/O outside lock)
         val cloudResp = LicenseManager.fetchCloudAccounts(context)
-        if (cloudResp.ok) {
-            cloudFetched = true
-            version = cloudResp.accountsVersion
-            mergedByEmail.clear()
-            for (item in parseAccountsArray(cloudResp.accountsJson)) {
-                mergedByEmail[item.email.lowercase()] = item
+
+        var version: Int
+        val totalMerged: Int
+        val boundCount: Int
+        synchronized(storeLock) {
+            version = getAccountsVersion(context)
+            val mergedByEmail = LinkedHashMap<String, CloudAccountItem>()
+            for (existing in getOrderedAccounts(context)) {
+                mergedByEmail[existing.email.lowercase()] = existing
             }
-            applyRemoteBindings(history, cloudResp.bindingsJson)
+            if (cloudResp.ok) {
+                cloudFetched = true
+                version = cloudResp.accountsVersion
+                mergedByEmail.clear()
+                for (item in parseAccountsArray(cloudResp.accountsJson)) {
+                    mergedByEmail[item.email.lowercase()] = item
+                }
+                applyRemoteBindings(history, cloudResp.bindingsJson)
+            }
+
+            // 2. Offline-only local scan of installed .cf* clones (ZERO app launches, ZERO network requests!)
+            discoverInstalledClonesOffline(context, history, mergedByEmail, allowCatalogAppend = !cloudFetched)
+
+            // 3. Persist merged SSOT catalog
+            saveAccounts(context, mergedByEmail.values.toList(), version)
+            totalMerged = mergedByEmail.size
+            boundCount = history.clones().count { it.boundEmail.isNotBlank() }
         }
-
-        // 2. Offline-only local scan of installed .cf* clones (ZERO app launches, ZERO network requests!)
-        discoverInstalledClonesOffline(context, history, mergedByEmail, allowCatalogAppend = !cloudFetched)
-
-        // 3. Persist merged SSOT catalog
-        saveAccounts(context, mergedByEmail.values.toList(), version)
 
         // 4. Push updated bindings back to cloud if available (best-effort)
         runCatching {
@@ -108,15 +115,14 @@ object CloudAccountsStore {
             }
         }
 
-        val boundCount = history.clones().count { it.boundEmail.isNotBlank() }
         val src = when {
-            cloudFetched -> "تمت المزامنة مع السحابة (${mergedByEmail.size} حساب)"
-            mergedByEmail.isNotEmpty() -> "متزامن مع البوت والجهاز (${mergedByEmail.size} حساب)"
+            cloudFetched -> "تمت المزامنة مع السحابة ($totalMerged حساب)"
+            totalMerged > 0 -> "متزامن مع البوت والجهاز ($totalMerged حساب)"
             else -> "لا توجد حسابات متزامنة بعد — زامن من البوت أو بوابة العملاء"
         }
         return SyncOutcome(
-            ok = cloudFetched || mergedByEmail.isNotEmpty(),
-            totalAccounts = mergedByEmail.size,
+            ok = cloudFetched || totalMerged > 0,
+            totalAccounts = totalMerged,
             boundClonesCount = boundCount,
             accountsVersion = version,
             sourceSummary = src
@@ -127,9 +133,16 @@ object CloudAccountsStore {
      * Called by EPlusSyncProvider when E-Plus Bot on Windows pushes the subscriber's cloud account
      * catalog and/or clone bindings over USB ADB.
      */
-    @Synchronized
-    fun ingestFromBotAdb(context: Context, payloadJson: String): SyncOutcome {
-        val obj = JSONObject(payloadJson)
+    fun ingestFromBotAdb(context: Context, payloadJson: String): SyncOutcome = synchronized(storeLock) {
+        val obj = runCatching { JSONObject(payloadJson) }.getOrElse {
+            return SyncOutcome(
+                ok = false,
+                totalAccounts = getOrderedAccounts(context).size,
+                boundClonesCount = CloneHistoryStore(context).clones().count { c -> c.boundEmail.isNotBlank() },
+                accountsVersion = getAccountsVersion(context),
+                sourceSummary = "بيانات المزامنة غير صالحة"
+            )
+        }
         val history = CloneHistoryStore(context)
         val version = obj.optInt("accountsVersion", getAccountsVersion(context))
 
@@ -153,7 +166,7 @@ object CloudAccountsStore {
 
         val total = getOrderedAccounts(context).size
         val boundCount = history.clones().count { it.boundEmail.isNotBlank() }
-        return SyncOutcome(
+        SyncOutcome(
             ok = true,
             totalAccounts = total,
             boundClonesCount = boundCount,

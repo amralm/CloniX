@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.SweepGradient
 import android.util.AttributeSet
 import android.view.View
@@ -40,6 +41,7 @@ class NeonLogoView @JvmOverloads constructor(
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val clipPath = Path()
     private val gradMatrix = Matrix()
+    private val dstRect = RectF()
 
     private var angle = 0f
     private var pulse = 0f
@@ -68,6 +70,17 @@ class NeonLogoView @JvmOverloads constructor(
         super.onAttachedToWindow()
         if (!spinAnim.isStarted) spinAnim.start()
         if (!pulseAnim.isStarted) pulseAnim.start()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility == View.VISIBLE) {
+            if (!spinAnim.isStarted) spinAnim.start() else spinAnim.resume()
+            if (!pulseAnim.isStarted) pulseAnim.start() else pulseAnim.resume()
+        } else {
+            if (spinAnim.isRunning) spinAnim.pause()
+            if (pulseAnim.isRunning) pulseAnim.pause()
+        }
     }
 
     override fun onDetachedFromWindow() {
@@ -117,10 +130,10 @@ class NeonLogoView @JvmOverloads constructor(
 
         val bmp = logoBitmap ?: return
         val innerR = radius * 0.84f
-        val dst = android.graphics.RectF(cx - innerR, cy - innerR, cx + innerR, cy + innerR)
+        dstRect.set(cx - innerR, cy - innerR, cx + innerR, cy + innerR)
         canvas.save()
         canvas.clipPath(clipPath)
-        canvas.drawBitmap(bmp, null, dst, bitmapPaint)
+        canvas.drawBitmap(bmp, null, dstRect, bitmapPaint)
         canvas.restore()
     }
 }

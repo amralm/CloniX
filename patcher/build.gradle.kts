@@ -29,4 +29,5 @@ dependencies {
     implementation(libs.coroutines.android)
     implementation(libs.androidx.annotation)
     implementation(libs.shizuku.api)
+    testImplementation(libs.junit)
 }

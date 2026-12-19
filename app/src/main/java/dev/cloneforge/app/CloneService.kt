@@ -40,12 +40,7 @@ class CloneService : LifecycleService() {
             ?: arrayListOf()
 
         if (targets.isEmpty()) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-            } else {
-                @Suppress("DEPRECATION")
-                stopForeground(true)
-            }
+            stopForegroundCompat()
             stopSelfResult(startId)
             return START_NOT_STICKY
         }
@@ -82,6 +77,12 @@ class CloneService : LifecycleService() {
         return START_NOT_STICKY
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "Foreground service dataSync timeout reached (startId=$startId, fgsType=$fgsType)")
+        stopForegroundCompat()
+        stopSelf(startId)
+    }
+
     private suspend fun runClones(
         startId: Int,
         targetPackages: List<String>,
@@ -100,7 +101,7 @@ class CloneService : LifecycleService() {
     ) {
         val history = CloneHistoryStore(this)
         val totalApps = targetPackages.size
-        CloneBus.activeJobRunning = true
+        CloneBus.beginJob()
         try {
             jobMutex.withLock {
                 for ((pkgIdx, targetPackage) in targetPackages.withIndex()) {
@@ -186,7 +187,8 @@ class CloneService : LifecycleService() {
                                     finished = true,
                                     success = false,
                                     mutatedPackage = null,
-                                    sessionId = -1
+                                    sessionId = -1,
+                                    stepIndex = stepNum
                                 )
                             )
                         }
@@ -194,8 +196,11 @@ class CloneService : LifecycleService() {
                 }
             }
         } finally {
-            CloneBus.activeJobRunning = false
+            val remaining = CloneBus.endJob()
             withContext(Dispatchers.Main.immediate) {
+                if (remaining <= 0) {
+                    stopForegroundCompat()
+                }
                 stopSelfResult(startId)
             }
         }
@@ -271,7 +276,8 @@ class CloneService : LifecycleService() {
                 finished = false,
                 success = false,
                 mutatedPackage = null,
-                sessionId = -1
+                sessionId = -1,
+                stepIndex = stepNum
             ))
             updateProgressNotification(pct, contentLabel, message, stepNum, cloneCount, appIndex, totalApps)
         }
@@ -286,7 +292,8 @@ class CloneService : LifecycleService() {
             finished = false,
             success = false,
             mutatedPackage = null,
-            sessionId = -1
+            sessionId = -1,
+            stepIndex = stepNum
         ))
 
         val compactStorage = PreferencesManager(applicationContext).isCompactStorageEnabled
@@ -326,8 +333,9 @@ class CloneService : LifecycleService() {
 
         if (result.success) {
             val mutated = result.mutatedPackage ?: defaultMutated(targetPackage, index)
-            if (result.sessionId == -300 && !result.apkPath.isNullOrBlank()) {
-                CloneBus.pendingAdbStageDirs.add(result.apkPath)
+            val stageDir = result.adbStageDir ?: result.apkPath
+            if (result.sessionId == -300 && !stageDir.isNullOrBlank()) {
+                CloneBus.pendingAdbStageDirs.add(stageDir)
             }
             val autoQuarantined = when {
                 dev.cloneforge.patcher.installer.RootHelper.isRootAvailable() ->
@@ -370,7 +378,8 @@ class CloneService : LifecycleService() {
                 success = result.success,
                 mutatedPackage = result.mutatedPackage,
                 sessionId = result.sessionId,
-                apkPath = result.apkPath
+                apkPath = result.apkPath,
+                stepIndex = stepNum
             ))
 
             if (result.success) {
@@ -400,13 +409,28 @@ class CloneService : LifecycleService() {
             ongoing = true,
             progress = -1
         )
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(
-                NOTIF_PROGRESS_ID, notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            )
-        } else {
-            startForeground(NOTIF_PROGRESS_ID, notification)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(
+                    NOTIF_PROGRESS_ID, notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                )
+            } else {
+                startForeground(NOTIF_PROGRESS_ID, notification)
+            }
+        }.onFailure { t ->
+            Log.w(TAG, "Unable to enter foreground service state (Android 12+ restriction)", t)
+        }
+    }
+
+    private fun stopForegroundCompat() {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
         }
     }
 
@@ -440,7 +464,8 @@ class CloneService : LifecycleService() {
             ongoing = true,
             progress = percent.coerceIn(0, 100)
         )
-        notificationManager.notify(NOTIF_PROGRESS_ID, notification)
+        runCatching { notificationManager.notify(NOTIF_PROGRESS_ID, notification) }
+            .onFailure { Log.w(TAG, "cannot update clone progress notification", it) }
     }
 
     private fun notifyCompletion(notificationId: Int, title: String, text: String) {

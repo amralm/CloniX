@@ -23,7 +23,8 @@ data class CloneResult(
     val sessionId: Int,
     val success: Boolean,
     val message: String,
-    val apkPath: String? = null
+    val apkPath: String? = null,
+    val adbStageDir: String? = null
 )
 
 /**
@@ -222,7 +223,7 @@ class CloneForgePipeline(
                 dev.cloneforge.patcher.installer.ShizukuInstaller.installApk(savedBaseApk, savedSplits)
             } else false
 
-            var finalApkReportPath = savedBaseApk.absolutePath
+            var adbStageDirPath: String? = null
             val sessionId = when {
                 rootSuccess -> {
                     progress(PROGRESS_DONE, "اكتمل تثبيت النسخة صامتاً عبر الروت")
@@ -242,7 +243,7 @@ class CloneForgePipeline(
                     for ((sIdx, sp) in savedSplits.withIndex()) {
                         sp.copyTo(File(adbDir, "split_$sIdx.apk"), overwrite = true)
                     }
-                    finalApkReportPath = adbDir.absolutePath
+                    adbStageDirPath = adbDir.absolutePath
                     progress(PROGRESS_DONE, "تم تجهيز النسخة للتثبيت التلقائي عبر USB")
                     -300
                 }
@@ -272,7 +273,8 @@ class CloneForgePipeline(
                 sessionId = sessionId,
                 success = true,
                 message = installMsg,
-                apkPath = finalApkReportPath
+                apkPath = savedBaseApk.absolutePath,
+                adbStageDir = adbStageDirPath
             )
         } catch (t: Throwable) {
             Log.e(TAG, "Clone build failed: ${t.message}", t)

@@ -3,12 +3,11 @@ package dev.cloneforge.app
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.appcompat.app.AppCompatDelegate
-import dev.cloneforge.patcher.installer.RootHelper
 
 class PreferencesManager(context: Context) {
 
     private val prefs: SharedPreferences =
-        context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+        context.applicationContext.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
 
     var themeMode: Int
         get() = prefs.getInt(KEY_THEME_MODE, AppCompatDelegate.MODE_NIGHT_YES)
@@ -33,12 +32,16 @@ class PreferencesManager(context: Context) {
         get() = prefs.getBoolean(KEY_BADGE_ICONS, true)
         set(value) = prefs.edit().putBoolean(KEY_BADGE_ICONS, value).apply()
 
+    fun hasExplicitShizukuPref(): Boolean = prefs.contains(KEY_SHIZUKU_INSTALL)
+
+    fun hasExplicitRootPref(): Boolean = prefs.contains(KEY_ROOT_INSTALL)
+
     var isShizukuInstallEnabled: Boolean
-        get() = prefs.getBoolean(KEY_SHIZUKU_INSTALL, dev.cloneforge.patcher.installer.ShizukuInstaller.isShizukuPermissionGranted())
+        get() = prefs.getBoolean(KEY_SHIZUKU_INSTALL, true)
         set(value) = prefs.edit().putBoolean(KEY_SHIZUKU_INSTALL, value).apply()
 
     var isRootInstallEnabled: Boolean
-        get() = prefs.getBoolean(KEY_ROOT_INSTALL, RootHelper.isRootAvailable())
+        get() = prefs.getBoolean(KEY_ROOT_INSTALL, true)
         set(value) = prefs.edit().putBoolean(KEY_ROOT_INSTALL, value).apply()
 
     var isCompactStorageEnabled: Boolean

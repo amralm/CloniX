@@ -4,6 +4,7 @@ import android.net.Uri;
 import android.util.Log;
 
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.Map;
 
 /**
@@ -81,8 +82,9 @@ public final class ProviderUriHook {
             return mapped;
         }
         if (mOriginalPkg != null && !mOriginalPkg.isEmpty()
+                && mCloneSuffix != null && !mCloneSuffix.isEmpty()
                 && authority.startsWith(mOriginalPkg)) {
-            return authority + "." + (mCloneSuffix != null ? mCloneSuffix : "");
+            return authority + "." + mCloneSuffix;
         }
         return authority;
     }
@@ -156,15 +158,19 @@ public final class ProviderUriHook {
                 if ((pc != 1 && pc != 2) || pts[pc - 1] != String.class) {
                     continue;
                 }
-                final int authorityIndex = pc - 1;
+                // LSPlant passes args[0] = receiver (`this`) for instance methods, so parameters
+                // are shifted by +1 compared to getParameterTypes().
+                final int authorityIndex = Modifier.isStatic(m.getModifiers()) ? (pc - 1) : pc;
                 HookerHandler rewrite = (hooker, args) -> {
-                    Object authority = args[authorityIndex];
-                    if (authority instanceof String) {
-                        String translated = inst.translateAuthority((String) authority);
-                        if (translated != null && !translated.equals(authority)) {
-                            Object[] rewritten = args.clone();
-                            rewritten[authorityIndex] = translated;
-                            return hooker.invokeBackup(rewritten);
+                    if (args != null && args.length > authorityIndex) {
+                        Object authority = args[authorityIndex];
+                        if (authority instanceof String) {
+                            String translated = inst.translateAuthority((String) authority);
+                            if (translated != null && !translated.equals(authority)) {
+                                Object[] rewritten = args.clone();
+                                rewritten[authorityIndex] = translated;
+                                return hooker.invokeBackup(rewritten);
+                            }
                         }
                     }
                     return hooker.invokeBackup(args);
@@ -201,15 +207,19 @@ public final class ProviderUriHook {
                     if (authorityIndex < 0) {
                         continue;
                     }
-                    final int authIdx = authorityIndex;
+                    final int authIdx = Modifier.isStatic(m.getModifiers())
+                            ? authorityIndex
+                            : (authorityIndex + 1);
                     HookerHandler rewrite = (hooker, args) -> {
-                        Object authority = args[authIdx];
-                        if (authority instanceof String) {
-                            String translated = inst.translateAuthority((String) authority);
-                            if (translated != null && !translated.equals(authority)) {
-                                Object[] rewritten = args.clone();
-                                rewritten[authIdx] = translated;
-                                return hooker.invokeBackup(rewritten);
+                        if (args != null && args.length > authIdx) {
+                            Object authority = args[authIdx];
+                            if (authority instanceof String) {
+                                String translated = inst.translateAuthority((String) authority);
+                                if (translated != null && !translated.equals(authority)) {
+                                    Object[] rewritten = args.clone();
+                                    rewritten[authIdx] = translated;
+                                    return hooker.invokeBackup(rewritten);
+                                }
                             }
                         }
                         return hooker.invokeBackup(args);

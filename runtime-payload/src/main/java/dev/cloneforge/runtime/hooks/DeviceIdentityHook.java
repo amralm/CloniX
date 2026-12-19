@@ -6,6 +6,8 @@ import android.os.Build;
 import android.util.Base64;
 import android.util.Log;
 
+import org.json.JSONObject;
+
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -642,7 +644,7 @@ public final class DeviceIdentityHook {
     // ---------------------------------------------------------------------------------------------
     // (De)serialization
     // ---------------------------------------------------------------------------------------------
-    private static final class VirtualDeviceProfile {
+    static final class VirtualDeviceProfile {
         String androidId;
         String widevineIdB64;
         String advertisingId;
@@ -681,50 +683,64 @@ public final class DeviceIdentityHook {
     }
 
     private static String toJson(VirtualDeviceProfile p) {
-        return new StringBuilder()
-                .append("{\"android_id\":\"").append(quote(p.androidId)).append('"')
-                .append(",\"widevine_id\":\"").append(quote(p.widevineIdB64)).append('"')
-                .append(",\"advertising_id\":\"").append(quote(p.advertisingId)).append('"')
-                .append(",\"imei\":\"").append(quote(p.imei)).append('"')
-                .append(",\"iccid\":\"").append(quote(p.iccid)).append('"')
-                .append(",\"mac_address\":\"").append(quote(p.macAddress)).append('"')
-                .append(",\"bt_name\":\"").append(quote(p.bluetoothName)).append('"')
-                .append(",\"serial_number\":\"").append(quote(p.serialNumber)).append('"')
-                .append(",\"device_seed\":\"").append(quote(p.deviceSeedB64)).append('"')
-                .append(",\"brand\":\"").append(quote(p.brand)).append('"')
-                .append(",\"manufacturer\":\"").append(quote(p.manufacturer)).append('"')
-                .append(",\"model\":\"").append(quote(p.model)).append('"')
-                .append(",\"device\":\"").append(quote(p.device)).append('"')
-                .append(",\"product\":\"").append(quote(p.product)).append('"')
-                .append(",\"board\":\"").append(quote(p.board)).append('"')
-                .append(",\"hardware\":\"").append(quote(p.hardware)).append('"')
-                .append(",\"soc_model\":\"").append(quote(p.socModel)).append('"')
-                .append(",\"soc_manufacturer\":\"").append(quote(p.socManufacturer)).append('"')
-                .append(",\"bootloader\":\"").append(quote(p.bootloader)).append('"')
-                .append(",\"fingerprint\":\"").append(quote(p.fingerprint)).append('"')
-                .append(",\"build_id\":\"").append(quote(p.buildId)).append('"')
-                .append(",\"display\":\"").append(quote(p.display)).append('"')
-                .append(",\"incremental\":\"").append(quote(p.incremental)).append('"')
-                .append(",\"release\":\"").append(quote(p.release)).append('"')
-                .append(",\"security_patch\":\"").append(quote(p.securityPatch)).append('"')
-                .append(",\"host\":\"").append(quote(p.host)).append('"')
-                .append(",\"user\":\"").append(quote(p.user)).append('"')
-                .append(",\"user_agent\":\"").append(quote(p.userAgent)).append('"')
-                .append(",\"gl_vendor\":\"").append(quote(p.glVendor)).append('"')
-                .append(",\"gl_renderer\":\"").append(quote(p.glRenderer)).append('"')
-                .append(",\"gl_version\":\"").append(quote(p.glVersion)).append('"')
-                .append(",\"cpu_cores\":\"").append(quote(p.cpuCores)).append('"')
-                .append(",\"ram_gb\":\"").append(quote(p.ramGb)).append('"')
-                .append(",\"proxy_host\":\"").append(quote(p.proxyHost)).append('"')
-                .append(",\"proxy_port\":\"").append(quote(p.proxyPort)).append('"')
-                .append('}').toString();
+        JSONObject obj = new JSONObject();
+        try {
+            putOptString(obj, "android_id", p.androidId);
+            putOptString(obj, "widevine_id", p.widevineIdB64);
+            putOptString(obj, "advertising_id", p.advertisingId);
+            putOptString(obj, "imei", p.imei);
+            putOptString(obj, "iccid", p.iccid);
+            putOptString(obj, "mac_address", p.macAddress);
+            putOptString(obj, "bt_name", p.bluetoothName);
+            putOptString(obj, "serial_number", p.serialNumber);
+            putOptString(obj, "device_seed", p.deviceSeedB64);
+            putOptString(obj, "brand", p.brand);
+            putOptString(obj, "manufacturer", p.manufacturer);
+            putOptString(obj, "model", p.model);
+            putOptString(obj, "device", p.device);
+            putOptString(obj, "product", p.product);
+            putOptString(obj, "board", p.board);
+            putOptString(obj, "hardware", p.hardware);
+            putOptString(obj, "soc_model", p.socModel);
+            putOptString(obj, "soc_manufacturer", p.socManufacturer);
+            putOptString(obj, "bootloader", p.bootloader);
+            putOptString(obj, "fingerprint", p.fingerprint);
+            putOptString(obj, "build_id", p.buildId);
+            putOptString(obj, "display", p.display);
+            putOptString(obj, "incremental", p.incremental);
+            putOptString(obj, "release", p.release);
+            putOptString(obj, "security_patch", p.securityPatch);
+            putOptString(obj, "host", p.host);
+            putOptString(obj, "user", p.user);
+            putOptString(obj, "user_agent", p.userAgent);
+            putOptString(obj, "gl_vendor", p.glVendor);
+            putOptString(obj, "gl_renderer", p.glRenderer);
+            putOptString(obj, "gl_version", p.glVersion);
+            putOptString(obj, "cpu_cores", p.cpuCores);
+            putOptString(obj, "ram_gb", p.ramGb);
+            putOptString(obj, "proxy_host", p.proxyHost);
+            putOptString(obj, "proxy_port", p.proxyPort);
+        } catch (Throwable ignored) {
+        }
+        return obj.toString();
     }
 
-    private static String quote(String s) {
-        if (s == null) {
-            return "";
+    private static void putOptString(JSONObject obj, String key, String value) {
+        try {
+            obj.put(key, value != null ? value : "");
+        } catch (Throwable ignored) {
         }
-        return s.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+
+    private static String optNullableString(JSONObject obj, String key) {
+        if (obj == null || !obj.has(key) || obj.isNull(key)) {
+            return null;
+        }
+        Object raw = obj.opt(key);
+        if (raw == null || raw == JSONObject.NULL) {
+            return null;
+        }
+        return String.valueOf(raw);
     }
 
     private static VirtualDeviceProfile readProfile(File f) {
@@ -754,80 +770,93 @@ public final class DeviceIdentityHook {
         }
     }
 
-    private static VirtualDeviceProfile fromJson(String json) {
-        if (json == null || !json.contains("android_id")) {
+    static VirtualDeviceProfile fromJson(String json) {
+        if (json == null || json.trim().isEmpty()) {
             return null;
         }
-        VirtualDeviceProfile p = new VirtualDeviceProfile();
-        p.androidId = extract(json, "android_id");
-        p.widevineIdB64 = extract(json, "widevine_id");
-        p.advertisingId = extract(json, "advertising_id");
-        p.imei = extract(json, "imei");
-        p.iccid = extract(json, "iccid");
-        p.macAddress = extract(json, "mac_address");
-        p.bluetoothName = extract(json, "bt_name");
-        p.serialNumber = extract(json, "serial_number");
-        p.deviceSeedB64 = extract(json, "device_seed");
-        p.brand = extract(json, "brand");
-        p.manufacturer = extract(json, "manufacturer");
-        p.model = extract(json, "model");
-        p.device = extract(json, "device");
-        p.product = extract(json, "product");
-        p.board = extract(json, "board");
-        p.hardware = extract(json, "hardware");
-        p.socModel = extract(json, "soc_model");
-        p.socManufacturer = extract(json, "soc_manufacturer");
-        p.bootloader = extract(json, "bootloader");
-        p.fingerprint = extract(json, "fingerprint");
-        p.buildId = extract(json, "build_id");
-        p.display = extract(json, "display");
-        p.incremental = extract(json, "incremental");
-        p.release = extract(json, "release");
-        p.securityPatch = extract(json, "security_patch");
-        p.host = extract(json, "host");
-        p.user = extract(json, "user");
-        p.userAgent = extract(json, "user_agent");
-        p.glVendor = extract(json, "gl_vendor");
-        p.glRenderer = extract(json, "gl_renderer");
-        p.glVersion = extract(json, "gl_version");
-        p.cpuCores = extract(json, "cpu_cores");
-        p.ramGb = extract(json, "ram_gb");
-        p.proxyHost = extract(json, "proxy_host");
-        p.proxyPort = extract(json, "proxy_port");
-        if (p.androidId == null || p.widevineIdB64 == null) {
+        try {
+            JSONObject obj = new JSONObject(json);
+            VirtualDeviceProfile p = new VirtualDeviceProfile();
+            p.androidId = optNullableString(obj, "android_id");
+            p.widevineIdB64 = optNullableString(obj, "widevine_id");
+            p.advertisingId = optNullableString(obj, "advertising_id");
+            p.imei = optNullableString(obj, "imei");
+            p.iccid = optNullableString(obj, "iccid");
+            p.macAddress = optNullableString(obj, "mac_address");
+            p.bluetoothName = optNullableString(obj, "bt_name");
+            p.serialNumber = optNullableString(obj, "serial_number");
+            p.deviceSeedB64 = optNullableString(obj, "device_seed");
+            p.brand = optNullableString(obj, "brand");
+            p.manufacturer = optNullableString(obj, "manufacturer");
+            p.model = optNullableString(obj, "model");
+            p.device = optNullableString(obj, "device");
+            p.product = optNullableString(obj, "product");
+            p.board = optNullableString(obj, "board");
+            p.hardware = optNullableString(obj, "hardware");
+            p.socModel = optNullableString(obj, "soc_model");
+            p.socManufacturer = optNullableString(obj, "soc_manufacturer");
+            p.bootloader = optNullableString(obj, "bootloader");
+            p.fingerprint = optNullableString(obj, "fingerprint");
+            p.buildId = optNullableString(obj, "build_id");
+            p.display = optNullableString(obj, "display");
+            p.incremental = optNullableString(obj, "incremental");
+            p.release = optNullableString(obj, "release");
+            p.securityPatch = optNullableString(obj, "security_patch");
+            p.host = optNullableString(obj, "host");
+            p.user = optNullableString(obj, "user");
+            p.userAgent = optNullableString(obj, "user_agent");
+            p.glVendor = optNullableString(obj, "gl_vendor");
+            p.glRenderer = optNullableString(obj, "gl_renderer");
+            p.glVersion = optNullableString(obj, "gl_version");
+            p.cpuCores = optNullableString(obj, "cpu_cores");
+            p.ramGb = optNullableString(obj, "ram_gb");
+            p.proxyHost = optNullableString(obj, "proxy_host");
+            p.proxyPort = optNullableString(obj, "proxy_port");
+            if (p.androidId == null || p.androidId.isEmpty()
+                    || p.widevineIdB64 == null || p.widevineIdB64.isEmpty()) {
+                return null;
+            }
+            return p;
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to parse identity JSON", t);
             return null;
         }
-        return p;
-    }
-
-    private static String extract(String json, String field) {
-        int k = json.indexOf("\"" + field + "\":\"");
-        if (k < 0) {
-            return null;
-        }
-        int start = k + field.length() + 4;
-        int end = json.indexOf('"', start);
-        if (end < 0) {
-            return null;
-        }
-        return json.substring(start, end).replace("\\\\", "\\").replace("\\\"", "\"");
     }
 
     private static void writeProfile(File f, VirtualDeviceProfile p) {
         FileOutputStream out = null;
+        File tmp = null;
         try {
             File parent = f.getParentFile();
             if (parent != null && !parent.exists()) {
                 parent.mkdirs();
             }
-            out = new FileOutputStream(f, false);
+            tmp = new File(parent, f.getName() + ".tmp_" + System.nanoTime());
+            out = new FileOutputStream(tmp, false);
             out.write(toJson(p).getBytes(StandardCharsets.UTF_8));
             out.flush();
-            f.setReadable(false, false);
-            f.setWritable(false, false);
-            f.setExecutable(false, false);
-            f.setReadable(true, true);
-            f.setWritable(true, true);
+            out.close();
+            out = null;
+
+            tmp.setReadable(false, false);
+            tmp.setWritable(false, false);
+            tmp.setExecutable(false, false);
+            tmp.setReadable(true, true);
+            tmp.setWritable(true, true);
+
+            if (!tmp.renameTo(f)) {
+                try (FileOutputStream fallback = new FileOutputStream(f, false)) {
+                    fallback.write(toJson(p).getBytes(StandardCharsets.UTF_8));
+                    fallback.flush();
+                }
+                f.setReadable(false, false);
+                f.setWritable(false, false);
+                f.setExecutable(false, false);
+                f.setReadable(true, true);
+                f.setWritable(true, true);
+            } else {
+                tmp = null;
+            }
         } catch (Throwable t) {
             Log.e(TAG, "Failed to persist identity profile", t);
         } finally {
@@ -836,6 +865,9 @@ public final class DeviceIdentityHook {
                     out.close();
                 } catch (Throwable ignored) {
                 }
+            }
+            if (tmp != null && tmp.exists()) {
+                tmp.delete();
             }
         }
     }
@@ -1019,12 +1051,14 @@ public final class DeviceIdentityHook {
                     continue;
                 }
                 HookerHandler and = (hooker, args) -> {
-                    for (Object arg : args) {
-                        if ("android_id".equals(arg)) {
-                            return p.androidId;
-                        }
-                        if ("bluetooth_name".equals(arg) || "device_name".equals(arg)) {
-                            return p.bluetoothName;
+                    if (args != null) {
+                        for (Object arg : args) {
+                            if ("android_id".equals(arg)) {
+                                return p.androidId;
+                            }
+                            if ("bluetooth_name".equals(arg) || "device_name".equals(arg)) {
+                                return p.bluetoothName;
+                            }
                         }
                     }
                     return hooker.invokeBackup(args);
@@ -1047,12 +1081,14 @@ public final class DeviceIdentityHook {
                     continue;
                 }
                 HookerHandler sec = (hooker, args) -> {
-                    for (Object arg : args) {
-                        if ("android_id".equals(arg)) {
-                            return p.androidId;
-                        }
-                        if ("bluetooth_name".equals(arg) || "device_name".equals(arg)) {
-                            return p.bluetoothName;
+                    if (args != null) {
+                        for (Object arg : args) {
+                            if ("android_id".equals(arg)) {
+                                return p.androidId;
+                            }
+                            if ("bluetooth_name".equals(arg) || "device_name".equals(arg)) {
+                                return p.bluetoothName;
+                            }
                         }
                     }
                     return hooker.invokeBackup(args);
@@ -1104,11 +1140,13 @@ public final class DeviceIdentityHook {
                     continue;
                 }
                 HookerHandler wv = (hooker, args) -> {
-                    for (Object arg : args) {
-                        if (arg instanceof String && "deviceUniqueId".equals(arg)) {
-                            byte[] widevine = getWidevineId();
-                            if (widevine != null) {
-                                return widevine;
+                    if (args != null) {
+                        for (Object arg : args) {
+                            if (arg instanceof String && "deviceUniqueId".equals(arg)) {
+                                byte[] widevine = getWidevineId();
+                                if (widevine != null) {
+                                    return widevine;
+                                }
                             }
                         }
                     }
@@ -1470,7 +1508,7 @@ public final class DeviceIdentityHook {
         }
         String out = ua;
         int start = out.indexOf("(Linux; Android ");
-        if (start >= 0) {
+        if (start >= 0 && p.release != null && p.model != null && p.buildId != null) {
             int end = out.indexOf(')', start);
             if (end > start) {
                 String replacement = "(Linux; Android " + p.release + "; " + p.model
@@ -1478,16 +1516,16 @@ public final class DeviceIdentityHook {
                 out = out.substring(0, start) + replacement + out.substring(end + 1);
             }
         }
-        if (sRealModel != null && sRealModel.length() >= 3) {
+        if (sRealModel != null && sRealModel.length() >= 3 && p.model != null) {
             out = out.replace(sRealModel, p.model);
         }
-        if (sRealBuildId != null && sRealBuildId.length() >= 3) {
+        if (sRealBuildId != null && sRealBuildId.length() >= 3 && p.buildId != null) {
             out = out.replace(sRealBuildId, p.buildId);
         }
-        if (sRealManufacturer != null && sRealManufacturer.length() >= 3) {
+        if (sRealManufacturer != null && sRealManufacturer.length() >= 3 && p.manufacturer != null) {
             out = out.replace(sRealManufacturer, p.manufacturer);
         }
-        if (sRealBrand != null && sRealBrand.length() >= 3) {
+        if (sRealBrand != null && sRealBrand.length() >= 3 && p.brand != null) {
             out = out.replace(sRealBrand, p.brand);
         }
         return out;

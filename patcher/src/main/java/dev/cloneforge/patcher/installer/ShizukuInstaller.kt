@@ -5,6 +5,7 @@ import android.util.Log
 import rikka.shizuku.Shizuku
 import java.io.File
 import java.lang.reflect.Method
+import java.util.concurrent.TimeUnit
 
 /**
  * Shizuku / ADB silent installer bridge (Spec §7.3 & Roadmap #2).
@@ -19,6 +20,8 @@ import java.lang.reflect.Method
 object ShizukuInstaller {
 
     private const val TAG = "ShizukuInstaller"
+    private const val DEFAULT_TIMEOUT_SEC = 30L
+    private const val INSTALL_TIMEOUT_SEC = 180L
 
     private val newProcessMethod: Method by lazy {
         Shizuku::class.java.getDeclaredMethod(
@@ -82,13 +85,10 @@ object ShizukuInstaller {
         return runCatching {
             // 1. Create install session
             Log.i(TAG, "Creating Shizuku install session (base + ${splitApks.size} splits)...")
-            val createProc = newProcess(
+            val (createExit, createOut) = execShizuku(
                 arrayOf("pm", "install-create", "-r", "-d", "-t"),
-                null,
-                null
+                DEFAULT_TIMEOUT_SEC
             )
-            val createOut = createProc.inputStream.bufferedReader().readText()
-            val createExit = createProc.waitFor()
 
             if (createExit != 0) {
                 Log.e(TAG, "pm install-create failed (exit=$createExit): $createOut")
@@ -122,13 +122,10 @@ object ShizukuInstaller {
             // 4. Commit or abandon session
             if (writeSuccess) {
                 Log.i(TAG, "Committing Shizuku install session $sessionId...")
-                val commitProc = newProcess(
+                val (commitExit, commitOut) = execShizuku(
                     arrayOf("pm", "install-commit", sessionId),
-                    null,
-                    null
+                    INSTALL_TIMEOUT_SEC
                 )
-                val commitOut = commitProc.inputStream.bufferedReader().readText()
-                val commitExit = commitProc.waitFor()
                 Log.i(TAG, "pm install-commit exitCode=$commitExit, output=$commitOut")
                 val success = commitExit == 0 && commitOut.contains("Success")
                 if (!success) {
@@ -154,13 +151,10 @@ object ShizukuInstaller {
             return false
         }
         return runCatching {
-            val proc = newProcess(
+            val (exitCode, output) = execShizuku(
                 arrayOf("pm", "uninstall", packageName),
-                null,
-                null
+                DEFAULT_TIMEOUT_SEC
             )
-            val output = proc.inputStream.bufferedReader().readText()
-            val exitCode = proc.waitFor()
             Log.i(TAG, "Shizuku uninstall $packageName: exitCode=$exitCode, output=$output")
             exitCode == 0 && output.contains("Success")
         }.getOrDefault(false)
@@ -172,13 +166,13 @@ object ShizukuInstaller {
     fun quarantineCloneBackground(packageName: String): Boolean {
         if (!isShizukuPermissionGranted() || !packageName.matches(Regex("^[a-zA-Z0-9._]+$"))) return false
         return runCatching {
-            val cmd = "am force-stop '$packageName'; " +
-                "cmd appops set '$packageName' RUN_IN_BACKGROUND ignore 2>/dev/null; " +
-                "cmd appops set '$packageName' RUN_ANY_IN_BACKGROUND ignore 2>/dev/null; " +
-                "cmd appops set '$packageName' WAKE_LOCK ignore 2>/dev/null; " +
-                "am set-standby-bucket '$packageName' restricted 2>/dev/null"
-            val proc = newProcess(arrayOf("sh", "-c", cmd), null, null)
-            proc.waitFor() == 0
+            val cmd = "am force-stop '$packageName' && (" +
+                "cmd appops set '$packageName' RUN_IN_BACKGROUND ignore 2>/dev/null || true; " +
+                "cmd appops set '$packageName' RUN_ANY_IN_BACKGROUND ignore 2>/dev/null || true; " +
+                "cmd appops set '$packageName' WAKE_LOCK ignore 2>/dev/null || true; " +
+                "am set-standby-bucket '$packageName' restricted 2>/dev/null || true)"
+            val (exitCode, _) = execShizuku(arrayOf("sh", "-c", cmd), DEFAULT_TIMEOUT_SEC)
+            exitCode == 0
         }.getOrDefault(false)
     }
 
@@ -188,12 +182,12 @@ object ShizukuInstaller {
     fun allowCloneForeground(packageName: String): Boolean {
         if (!isShizukuPermissionGranted() || !packageName.matches(Regex("^[a-zA-Z0-9._]+$"))) return false
         return runCatching {
-            val cmd = "cmd appops set '$packageName' RUN_IN_BACKGROUND allow 2>/dev/null; " +
-                "cmd appops set '$packageName' RUN_ANY_IN_BACKGROUND allow 2>/dev/null; " +
-                "cmd appops set '$packageName' WAKE_LOCK allow 2>/dev/null; " +
-                "am set-standby-bucket '$packageName' active 2>/dev/null"
-            val proc = newProcess(arrayOf("sh", "-c", cmd), null, null)
-            proc.waitFor() == 0
+            val cmd = "(cmd appops set '$packageName' RUN_IN_BACKGROUND allow 2>/dev/null || true); " +
+                "(cmd appops set '$packageName' RUN_ANY_IN_BACKGROUND allow 2>/dev/null || true); " +
+                "(cmd appops set '$packageName' WAKE_LOCK allow 2>/dev/null || true); " +
+                "(am set-standby-bucket '$packageName' active 2>/dev/null || true)"
+            val (exitCode, _) = execShizuku(arrayOf("sh", "-c", cmd), DEFAULT_TIMEOUT_SEC)
+            exitCode == 0
         }.getOrDefault(false)
     }
 
@@ -203,42 +197,59 @@ object ShizukuInstaller {
     fun grantInstallUnknownAppsPermission(packageName: String): Boolean {
         if (!isShizukuPermissionGranted() || !packageName.matches(Regex("^[a-zA-Z0-9._]+$"))) return false
         return runCatching {
-            val cmd = "cmd appops set '$packageName' REQUEST_INSTALL_PACKAGES allow 2>/dev/null; " +
-                "appops set '$packageName' REQUEST_INSTALL_PACKAGES allow 2>/dev/null; " +
-                "pm grant '$packageName' android.permission.POST_NOTIFICATIONS 2>/dev/null"
-            val proc = newProcess(arrayOf("sh", "-c", cmd), null, null)
-            proc.waitFor() == 0
+            val cmd = "(cmd appops set '$packageName' REQUEST_INSTALL_PACKAGES allow 2>/dev/null || " +
+                "appops set '$packageName' REQUEST_INSTALL_PACKAGES allow 2>/dev/null) && " +
+                "(pm grant '$packageName' android.permission.POST_NOTIFICATIONS 2>/dev/null || true)"
+            val (exitCode, _) = execShizuku(arrayOf("sh", "-c", cmd), DEFAULT_TIMEOUT_SEC)
+            exitCode == 0
         }.getOrDefault(false)
     }
 
     private fun streamApkToSession(sessionId: String, splitName: String, apkFile: File): Boolean {
+        var writeProc: Process? = null
         return runCatching {
             val fileSize = apkFile.length()
             Log.i(TAG, "Streaming $splitName ($fileSize bytes) into session $sessionId...")
-            val writeProc = newProcess(
+            writeProc = newProcess(
                 arrayOf("pm", "install-write", "-S", fileSize.toString(), sessionId, splitName, "-"),
                 null,
                 null
             )
+            val proc = writeProc!!
+            val outBuf = StringBuilder()
+            val errBuf = StringBuilder()
+            val outReader = startDrainThread(proc.inputStream, outBuf)
+            val errReader = startDrainThread(proc.errorStream, errBuf)
 
             // Pipe APK bytes into process stdin
-            writeProc.outputStream.use { out ->
+            proc.outputStream.use { out ->
                 apkFile.inputStream().use { input ->
                     input.copyTo(out, bufferSize = 64 * 1024)
                 }
                 out.flush()
             }
 
-            val writeOut = writeProc.inputStream.bufferedReader().readText()
-            val writeExit = writeProc.waitFor()
-            if (writeExit != 0 || (!writeOut.contains("Success") && writeOut.contains("Failure"))) {
-                Log.e(TAG, "Failed writing $splitName (exit=$writeExit): $writeOut")
+            val finished = proc.waitFor(INSTALL_TIMEOUT_SEC, TimeUnit.SECONDS)
+            if (!finished) {
+                proc.destroyForcibly()
+                outReader.join(500)
+                errReader.join(500)
+                Log.e(TAG, "Timed out writing $splitName into session $sessionId")
+                return@runCatching false
+            }
+            outReader.join(2000)
+            errReader.join(2000)
+            val writeExit = proc.exitValue()
+            val combined = (outBuf.toString() + "\n" + errBuf.toString()).trim()
+            if (writeExit != 0 || combined.contains("Failure")) {
+                Log.e(TAG, "Failed writing $splitName (exit=$writeExit): $combined")
                 false
             } else {
                 Log.i(TAG, "Successfully wrote $splitName into session $sessionId")
                 true
             }
         }.getOrElse { t ->
+            runCatching { writeProc?.destroyForcibly() }
             Log.e(TAG, "Exception streaming $splitName to session $sessionId", t)
             false
         }
@@ -246,12 +257,56 @@ object ShizukuInstaller {
 
     private fun abandonSession(sessionId: String) {
         runCatching {
-            val abandonProc = newProcess(
-                arrayOf("pm", "install-abandon", sessionId),
-                null,
-                null
-            )
-            abandonProc.waitFor()
+            execShizuku(arrayOf("pm", "install-abandon", sessionId), 10L)
+        }
+    }
+
+    private fun execShizuku(cmd: Array<String>, timeoutSeconds: Long): Pair<Int, String> {
+        var proc: Process? = null
+        return try {
+            proc = newProcess(cmd, null, null)
+            val outBuf = StringBuilder()
+            val errBuf = StringBuilder()
+            val outReader = startDrainThread(proc.inputStream, outBuf)
+            val errReader = startDrainThread(proc.errorStream, errBuf)
+            val finished = proc.waitFor(timeoutSeconds, TimeUnit.SECONDS)
+            if (!finished) {
+                proc.destroyForcibly()
+                outReader.join(500)
+                errReader.join(500)
+                return Pair(-1, (outBuf.toString() + "\n" + errBuf.toString()).trim())
+            }
+            outReader.join(2000)
+            errReader.join(2000)
+            val combined = buildString {
+                append(outBuf)
+                if (errBuf.isNotEmpty()) {
+                    if (isNotEmpty()) append('\n')
+                    append(errBuf)
+                }
+            }.trim()
+            Pair(proc.exitValue(), combined)
+        } catch (t: Throwable) {
+            runCatching { proc?.destroyForcibly() }
+            Pair(-1, t.message.orEmpty())
+        }
+    }
+
+    private fun startDrainThread(stream: java.io.InputStream, dest: StringBuilder): Thread {
+        return Thread {
+            runCatching {
+                stream.bufferedReader().use { reader ->
+                    val buf = CharArray(4096)
+                    while (true) {
+                        val n = reader.read(buf)
+                        if (n <= 0) break
+                        dest.append(buf, 0, n)
+                    }
+                }
+            }
+        }.apply {
+            isDaemon = true
+            start()
         }
     }
 }

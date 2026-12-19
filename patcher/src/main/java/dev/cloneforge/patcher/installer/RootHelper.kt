@@ -2,6 +2,8 @@ package dev.cloneforge.patcher.installer
 
 import android.util.Log
 import java.io.File
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Root installation helper using Magisk/APatch/KernelSU su / pm CLI.
@@ -11,28 +13,53 @@ import java.io.File
 object RootHelper {
 
     private const val TAG = "RootHelper"
+    private const val ROOT_CHECK_TTL_MS = 15_000L
+    private const val PROBE_TIMEOUT_SEC = 4L
+    private const val DEFAULT_CMD_TIMEOUT_SEC = 30L
+    private const val INSTALL_CMD_TIMEOUT_SEC = 180L
+
+    private val SU_BINS = listOf(
+        "su",
+        "/system/bin/su",
+        "/system/xbin/su",
+        "/data/adb/ksu/bin/su",
+        "/data/adb/ap/bin/su"
+    )
+
+    private data class RootCacheEntry(val available: Boolean, val checkedAtMs: Long)
+    private val rootAvailabilityCache = AtomicReference<RootCacheEntry?>(null)
 
     /**
      * Checks if root access (su with uid=0) is available and granted.
+     * Uses a short TTL cache and bounded process timeouts to prevent UI freezes.
      */
-    fun isRootAvailable(): Boolean {
-        return runCatching {
-            val suBins = listOf("su", "/system/bin/su", "/system/xbin/su", "/data/adb/ap/bin/su")
-            for (bin in suBins) {
-                try {
-                    val process = Runtime.getRuntime().exec(arrayOf(bin, "-c", "id"))
-                    val exitCode = process.waitFor()
-                    val output = process.inputStream.bufferedReader().readText()
-                    if (exitCode == 0 && output.contains("uid=0")) {
-                        Log.i(TAG, "Root detected via $bin: $output")
-                        return true
-                    }
-                } catch (_: Exception) {
-                    // Try next binary
+    fun isRootAvailable(forceRefresh: Boolean = false): Boolean {
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            val cached = rootAvailabilityCache.get()
+            if (cached != null && (now - cached.checkedAtMs) < ROOT_CHECK_TTL_MS) {
+                return cached.available
+            }
+        }
+        val detected = runCatching {
+            for (bin in SU_BINS) {
+                val (exitCode, output) = runProcessWithTimeout(
+                    arrayOf(bin, "-c", "id"),
+                    PROBE_TIMEOUT_SEC
+                )
+                if (exitCode == 0 && output.contains("uid=0")) {
+                    Log.i(TAG, "Root detected via $bin: ${output.trim()}")
+                    return@runCatching true
                 }
             }
             false
         }.getOrDefault(false)
+
+        if (!detected) {
+            cachedSuPrefix = null
+        }
+        rootAvailabilityCache.set(RootCacheEntry(detected, System.currentTimeMillis()))
+        return detected
     }
 
     /**
@@ -41,36 +68,55 @@ object RootHelper {
      */
     fun installApk(baseApk: File, splitApks: List<File> = emptyList()): Boolean {
         val tmpDir = "/data/local/tmp/clonix_inst_${System.currentTimeMillis()}"
-        return runCatching {
-            val suCmd = getSuCommand() ?: "su"
-
+        val suCmd = getSuCommand() ?: "su"
+        return try {
             // 1. Create temp directory in /data/local/tmp and make it accessible to system_server
-            execSu(suCmd, "mkdir -p '$tmpDir' && chmod 777 '$tmpDir'")
+            val (mkExit, mkOut) = execSu(suCmd, "mkdir -p '$tmpDir' && chmod 777 '$tmpDir'")
+            if (mkExit != 0) {
+                Log.e(TAG, "Failed to create staging dir $tmpDir (exit=$mkExit): $mkOut")
+                return false
+            }
 
             // 2. Copy base APK
             val targetBase = "$tmpDir/base.apk"
-            execSu(suCmd, "cp '${baseApk.absolutePath}' '$targetBase' && chmod 777 '$targetBase'")
+            val (cpBaseExit, cpBaseOut) = execSu(
+                suCmd,
+                "cp '${baseApk.absolutePath}' '$targetBase' && chmod 644 '$targetBase'",
+                INSTALL_CMD_TIMEOUT_SEC
+            )
+            if (cpBaseExit != 0) {
+                Log.e(TAG, "Failed to copy base APK (exit=$cpBaseExit): $cpBaseOut")
+                return false
+            }
 
             // Copy splits if any
             val targetSplits = mutableListOf<String>()
             for ((idx, split) in splitApks.withIndex()) {
                 val targetSplit = "$tmpDir/split_$idx.apk"
-                execSu(suCmd, "cp '${split.absolutePath}' '$targetSplit' && chmod 777 '$targetSplit'")
+                val (cpSplitExit, cpSplitOut) = execSu(
+                    suCmd,
+                    "cp '${split.absolutePath}' '$targetSplit' && chmod 644 '$targetSplit'",
+                    INSTALL_CMD_TIMEOUT_SEC
+                )
+                if (cpSplitExit != 0) {
+                    Log.e(TAG, "Failed to copy split $idx (exit=$cpSplitExit): $cpSplitOut")
+                    return false
+                }
                 targetSplits.add(targetSplit)
             }
 
-            val success = if (targetSplits.isEmpty()) {
+            if (targetSplits.isEmpty()) {
                 val cmd = "pm install -r -d -t '$targetBase'"
                 Log.i(TAG, "Executing single-APK root install: $cmd")
-                val (exitCode, output) = execSu(suCmd, cmd)
+                val (exitCode, output) = execSu(suCmd, cmd, INSTALL_CMD_TIMEOUT_SEC)
                 Log.i(TAG, "pm install exitCode=$exitCode, output=$output")
                 exitCode == 0 && (output.contains("Success") || !output.contains("Failure"))
             } else {
                 Log.i(TAG, "Executing multi-APK root install session for ${targetSplits.size + 1} APKs")
-                val (_, createOut) = execSu(suCmd, "pm install-create -r -d -t")
-                val match = Regex("\\[(\\d+)\\]").find(createOut)
+                val (createExit, createOut) = execSu(suCmd, "pm install-create -r -d -t")
+                val match = if (createExit == 0) Regex("\\[(\\d+)\\]").find(createOut) else null
                 if (match == null) {
-                    Log.e(TAG, "Failed to parse session ID from: $createOut")
+                    Log.e(TAG, "Failed to parse session ID (exit=$createExit) from: $createOut")
                     false
                 } else {
                     val sessionId = match.groupValues[1]
@@ -78,30 +124,40 @@ object RootHelper {
                     var writeOk = true
                     for ((idx, apkPath) in all.withIndex()) {
                         val splitName = if (idx == 0) "base" else "split_$idx"
-                        val (wExit, _) = execSu(suCmd, "pm install-write $sessionId $splitName '$apkPath'")
+                        val (wExit, wOut) = execSu(
+                            suCmd,
+                            "pm install-write $sessionId $splitName '$apkPath'",
+                            INSTALL_CMD_TIMEOUT_SEC
+                        )
                         if (wExit != 0) {
+                            Log.e(TAG, "pm install-write failed for $splitName (exit=$wExit): $wOut")
                             writeOk = false
                             break
                         }
                     }
                     if (writeOk) {
-                        val (cExit, cOut) = execSu(suCmd, "pm install-commit $sessionId")
+                        val (cExit, cOut) = execSu(
+                            suCmd,
+                            "pm install-commit $sessionId",
+                            INSTALL_CMD_TIMEOUT_SEC
+                        )
                         Log.i(TAG, "install-commit exitCode=$cExit, output=$cOut")
-                        cExit == 0 && cOut.contains("Success")
+                        val ok = cExit == 0 && cOut.contains("Success")
+                        if (!ok) {
+                            execSu(suCmd, "pm install-abandon $sessionId")
+                        }
+                        ok
                     } else {
                         execSu(suCmd, "pm install-abandon $sessionId")
                         false
                     }
                 }
             }
-
-            // Clean up staging directory
-            execSu(suCmd, "rm -rf '$tmpDir'")
-            success
-        }.getOrElse { t ->
+        } catch (t: Throwable) {
             Log.e(TAG, "Root install threw exception", t)
-            runCatching { execSu("su", "rm -rf '$tmpDir'") }
             false
+        } finally {
+            runCatching { execSu(suCmd, "rm -rf '$tmpDir'") }
         }
     }
 
@@ -163,13 +219,13 @@ object RootHelper {
         if (!isValidPkg(packageName)) return false
         return runCatching {
             val suCmd = getSuCommand() ?: return false
-            val freezeCmd = if (freezePackage) "; pm disable-user --user 0 '$packageName' 2>/dev/null" else ""
-            val cmd = "am force-stop '$packageName'; " +
-                "cmd appops set '$packageName' RUN_IN_BACKGROUND ignore 2>/dev/null; " +
-                "cmd appops set '$packageName' RUN_ANY_IN_BACKGROUND ignore 2>/dev/null; " +
-                "cmd appops set '$packageName' WAKE_LOCK ignore 2>/dev/null; " +
-                "am set-standby-bucket '$packageName' restricted 2>/dev/null" +
-                freezeCmd
+            val freezeCmd = if (freezePackage) "; pm disable-user --user 0 '$packageName' 2>/dev/null || true" else ""
+            val cmd = "am force-stop '$packageName' && (" +
+                "cmd appops set '$packageName' RUN_IN_BACKGROUND ignore 2>/dev/null || true; " +
+                "cmd appops set '$packageName' RUN_ANY_IN_BACKGROUND ignore 2>/dev/null || true; " +
+                "cmd appops set '$packageName' WAKE_LOCK ignore 2>/dev/null || true; " +
+                "am set-standby-bucket '$packageName' restricted 2>/dev/null || true" +
+                freezeCmd + ")"
             val (exitCode, _) = execSu(suCmd, cmd)
             exitCode == 0
         }.getOrDefault(false)
@@ -182,11 +238,11 @@ object RootHelper {
         if (!isValidPkg(packageName)) return false
         return runCatching {
             val suCmd = getSuCommand() ?: return false
-            val cmd = "pm enable '$packageName' 2>/dev/null; " +
-                "cmd appops set '$packageName' RUN_IN_BACKGROUND allow 2>/dev/null; " +
-                "cmd appops set '$packageName' RUN_ANY_IN_BACKGROUND allow 2>/dev/null; " +
-                "cmd appops set '$packageName' WAKE_LOCK allow 2>/dev/null; " +
-                "am set-standby-bucket '$packageName' active 2>/dev/null"
+            val cmd = "(pm enable '$packageName' 2>/dev/null || true); " +
+                "(cmd appops set '$packageName' RUN_IN_BACKGROUND allow 2>/dev/null || true); " +
+                "(cmd appops set '$packageName' RUN_ANY_IN_BACKGROUND allow 2>/dev/null || true); " +
+                "(cmd appops set '$packageName' WAKE_LOCK allow 2>/dev/null || true); " +
+                "(am set-standby-bucket '$packageName' active 2>/dev/null || true)"
             val (exitCode, _) = execSu(suCmd, cmd)
             exitCode == 0
         }.getOrDefault(false)
@@ -198,7 +254,7 @@ object RootHelper {
             val suCmd = getSuCommand() ?: return false
             val (exitCode, _) = execSu(
                 suCmd,
-                "am force-stop '$packageName'; pm clear '$packageName'; rm -f '/data/data/$packageName/files/.cf_identity.json'"
+                "am force-stop '$packageName'; pm clear '$packageName' && rm -f '/data/data/$packageName/files/.cf_identity.json'"
             )
             exitCode == 0
         }.getOrDefault(false)
@@ -231,7 +287,10 @@ object RootHelper {
         if (!isValidPkg(packageName)) return false
         val cleanHost = host.trim().replace("\"", "").replace("'", "")
         val cleanPort = port.trim().replace("\"", "").replace("'", "")
-        if (cleanPort.isNotEmpty() && !cleanPort.matches(Regex("^\\d{1,5}$"))) return false
+        if (cleanPort.isNotEmpty()) {
+            val parsedPort = cleanPort.toIntOrNull()
+            if (parsedPort == null || parsedPort !in 1..65535) return false
+        }
         return runCatching {
             val suCmd = getSuCommand() ?: return false
             val path = "/data/data/$packageName/files/.cf_identity.json"
@@ -246,10 +305,11 @@ object RootHelper {
             )
             val (exitCode, _) = execSu(
                 suCmd,
-                "echo '$b64' | base64 -d > '$tmp' && " +
+                "(echo '$b64' | base64 -d > '$tmp' && " +
                 "OWNER=\$(stat -c '%u:%g' '/data/data/$packageName') && " +
                 "mv '$tmp' '$path' && chown \$OWNER '$path' && chmod 600 '$path' && " +
-                "restorecon '$path' 2>/dev/null; am force-stop '$packageName'"
+                "(restorecon '$path' 2>/dev/null || true) && am force-stop '$packageName') || " +
+                "(rm -f '$tmp'; exit 1)"
             )
             exitCode == 0
         }.getOrDefault(false)
@@ -264,7 +324,8 @@ object RootHelper {
             val (exitCode, _) = execSu(
                 suCmd,
                 "mkdir -p '$dir' && am force-stop '$packageName' && " +
-                "tar -czf '$out' -C '/data/data' '$packageName'"
+                "tar -czf '$out' -C '/data/data' '$packageName'",
+                INSTALL_CMD_TIMEOUT_SEC
             )
             if (exitCode == 0) out else null
         }.getOrNull()
@@ -281,7 +342,8 @@ object RootHelper {
                 "OWNER=\$(stat -c '%u:%g' '/data/data/$packageName') && " +
                 "tar -xzf '$src' -C '/data/data' && " +
                 "chown -R \$OWNER '/data/data/$packageName' && " +
-                "restorecon -R '/data/data/$packageName' 2>/dev/null"
+                "(restorecon -R '/data/data/$packageName' 2>/dev/null || true)",
+                INSTALL_CMD_TIMEOUT_SEC
             )
             exitCode == 0
         }.getOrDefault(false)
@@ -304,9 +366,9 @@ object RootHelper {
         if (!isValidPkg(packageName)) return false
         return runCatching {
             val suCmd = getSuCommand() ?: return false
-            val cmd = "cmd appops set '$packageName' REQUEST_INSTALL_PACKAGES allow 2>/dev/null; " +
-                "appops set '$packageName' REQUEST_INSTALL_PACKAGES allow 2>/dev/null; " +
-                "pm grant '$packageName' android.permission.POST_NOTIFICATIONS 2>/dev/null"
+            val cmd = "(cmd appops set '$packageName' REQUEST_INSTALL_PACKAGES allow 2>/dev/null || " +
+                "appops set '$packageName' REQUEST_INSTALL_PACKAGES allow 2>/dev/null) && " +
+                "(pm grant '$packageName' android.permission.POST_NOTIFICATIONS 2>/dev/null || true)"
             val (exitCode, _) = execSu(suCmd, cmd)
             exitCode == 0
         }.getOrDefault(false)
@@ -317,36 +379,81 @@ object RootHelper {
 
     private fun resolveSuPrefix(): Array<String>? {
         cachedSuPrefix?.let { return it }
-        val suBins = listOf("su", "/system/bin/su", "/system/xbin/su", "/data/adb/ksu/bin/su", "/data/adb/ap/bin/su")
-        for (bin in suBins) {
-            try {
-                val pm = Runtime.getRuntime().exec(arrayOf(bin, "--mount-master", "-c", "id"))
-                if (pm.waitFor() == 0) {
-                    val arr = arrayOf(bin, "--mount-master", "-c")
-                    cachedSuPrefix = arr
-                    return arr
-                }
-            } catch (_: Exception) {}
-            try {
-                val p = Runtime.getRuntime().exec(arrayOf(bin, "-c", "id"))
-                if (p.waitFor() == 0) {
-                    val arr = arrayOf(bin, "-c")
-                    cachedSuPrefix = arr
-                    return arr
-                }
-            } catch (_: Exception) {}
+        for (bin in SU_BINS) {
+            val (mmExit, mmOut) = runProcessWithTimeout(
+                arrayOf(bin, "--mount-master", "-c", "id"),
+                PROBE_TIMEOUT_SEC
+            )
+            if (mmExit == 0 && mmOut.contains("uid=0")) {
+                val arr = arrayOf(bin, "--mount-master", "-c")
+                cachedSuPrefix = arr
+                return arr
+            }
+            val (pExit, pOut) = runProcessWithTimeout(
+                arrayOf(bin, "-c", "id"),
+                PROBE_TIMEOUT_SEC
+            )
+            if (pExit == 0 && pOut.contains("uid=0")) {
+                val arr = arrayOf(bin, "-c")
+                cachedSuPrefix = arr
+                return arr
+            }
         }
         return null
     }
 
     private fun getSuCommand(): String? = resolveSuPrefix()?.firstOrNull()
 
-    private fun execSu(suBin: String, shellCmd: String): Pair<Int, String> {
+    private fun execSu(
+        suBin: String,
+        shellCmd: String,
+        timeoutSeconds: Long = DEFAULT_CMD_TIMEOUT_SEC
+    ): Pair<Int, String> {
         val prefix = resolveSuPrefix() ?: arrayOf(suBin, "-c")
-        val process = Runtime.getRuntime().exec(prefix + shellCmd)
-        val output = process.inputStream.bufferedReader().readText() +
-                process.errorStream.bufferedReader().readText()
-        val exitCode = process.waitFor()
-        return Pair(exitCode, output)
+        return runProcessWithTimeout(prefix + shellCmd, timeoutSeconds)
+    }
+
+    /**
+     * Executes a command with merged stdout+stderr (preventing Unix pipe deadlocks)
+     * and enforces a hard wall-clock timeout so hung su/pm calls cannot block forever.
+     */
+    private fun runProcessWithTimeout(
+        command: Array<String>,
+        timeoutSeconds: Long
+    ): Pair<Int, String> {
+        var process: Process? = null
+        return try {
+            process = ProcessBuilder(*command)
+                .redirectErrorStream(true)
+                .start()
+            val outputBuilder = StringBuilder()
+            val readerThread = Thread {
+                runCatching {
+                    process.inputStream.bufferedReader().use { reader ->
+                        val buf = CharArray(4096)
+                        while (true) {
+                            val n = reader.read(buf)
+                            if (n <= 0) break
+                            outputBuilder.append(buf, 0, n)
+                        }
+                    }
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
+            if (!finished) {
+                Log.w(TAG, "Command timed out after ${timeoutSeconds}s: ${command.firstOrNull()}")
+                process.destroyForcibly()
+                readerThread.join(500)
+                return Pair(-1, outputBuilder.toString())
+            }
+            readerThread.join(2000)
+            Pair(process.exitValue(), outputBuilder.toString())
+        } catch (t: Throwable) {
+            runCatching { process?.destroyForcibly() }
+            Pair(-1, t.message.orEmpty())
+        }
     }
 }

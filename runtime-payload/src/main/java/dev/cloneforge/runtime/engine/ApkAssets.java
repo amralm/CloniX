@@ -91,6 +91,7 @@ public final class ApkAssets {
         ZipFile zip = null;
         InputStream in = null;
         OutputStream out = null;
+        File tmpFile = null;
         try {
             zip = new ZipFile(apkPath);
             ZipEntry entry = zip.getEntry(entryName);
@@ -104,13 +105,26 @@ public final class ApkAssets {
             if (parent != null && !parent.exists()) {
                 parent.mkdirs();
             }
-            out = new FileOutputStream(dest, false);
+            tmpFile = new File(parent, dest.getName() + ".tmp_" + System.nanoTime());
+            out = new FileOutputStream(tmpFile, false);
             byte[] buf = new byte[32768];
             int n;
             while ((n = in.read(buf)) > 0) {
                 out.write(buf, 0, n);
             }
             out.flush();
+            closeQuietly(out);
+            out = null;
+
+            if (dest.exists()) {
+                dest.setWritable(true, true);
+                dest.delete();
+            }
+            if (!tmpFile.renameTo(dest)) {
+                Log.e(TAG, "Failed to atomically rename extracted asset to " + dest);
+                return false;
+            }
+            tmpFile = null;
             lockDown(dest);
             return true;
         } catch (Throwable t) {
@@ -120,6 +134,9 @@ public final class ApkAssets {
             closeQuietly(in);
             closeQuietly(out);
             closeZipQuietly(zip);
+            if (tmpFile != null && tmpFile.exists()) {
+                tmpFile.delete();
+            }
         }
     }
 

@@ -160,7 +160,15 @@ class ApkIngestor(private val context: Context) {
                 return null
             }
 
-            val totalBlockSize = (blockSizeExcludingInitial8 + 8).toInt()
+            // Guard against corrupt/crafted signing block sizes causing Int overflow or OOM.
+            if (blockSizeExcludingInitial8 < 24L ||
+                blockSizeExcludingInitial8 > 16L * 1024 * 1024 ||
+                blockSizeExcludingInitial8 + 8L > centralDirOffset
+            ) {
+                return null
+            }
+
+            val totalBlockSize = (blockSizeExcludingInitial8 + 8L).toInt()
             val sigBlockOffset = centralDirOffset - totalBlockSize
             if (sigBlockOffset < 0) return null
 

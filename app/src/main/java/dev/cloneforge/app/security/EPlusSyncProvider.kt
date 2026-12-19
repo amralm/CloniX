@@ -60,7 +60,7 @@ class EPlusSyncProvider : ContentProvider() {
         val hasRoot = RootHelper.isRootAvailable()
         val hasShizuku = runCatching { ShizukuInstaller.isShizukuPermissionGranted() }.getOrDefault(false)
         val selfPi = runCatching { pm.getPackageInfo(ctx.packageName, 0) }.getOrNull()
-        val clonerVer = selfPi?.versionName.orEmpty().ifEmpty { "2.2.0" }
+        val clonerVer = selfPi?.versionName.orEmpty().ifEmpty { "2.3.0" }
         val clonerCode = if (selfPi != null) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) selfPi.longVersionCode
             else @Suppress("DEPRECATION") selfPi.versionCode.toLong()
@@ -168,44 +168,62 @@ class EPlusSyncProvider : ContentProvider() {
                                 batchesList.add(batchesArr.optInt(i, 0))
                             }
                         }
-                        val count = obj.optInt("count", emailsList.size).coerceAtLeast(1)
+                        val count = obj.optInt("count", emailsList.size).coerceIn(1, 200)
                         val pm = ctx.packageManager
                         val pkgExists = runCatching { pm.getPackageInfo(targetPkg, 0); true }.getOrDefault(false)
                         if (!pkgExists) {
                             JSONObject().put("ok", false).put("code", "BING_MISSING").put("error", "تطبيق Bing الأصلي غير مثبت على الهاتف")
                         } else {
+                            var activationError = ""
                             if (!LicenseManager.hasActiveInMemoryLease()) {
                                 val storedKey = obj.optString("licenseKey", "").trim().ifEmpty { LicenseManager.getStoredLicenseKey(ctx) }
                                 if (storedKey.isNotEmpty()) {
-                                    LicenseManager.activate(ctx, storedKey, rememberKey = true)
+                                    val actRes = LicenseManager.activate(ctx, storedKey, rememberKey = true)
+                                    if (!actRes.ok) {
+                                        activationError = actRes.errorMessage
+                                    }
                                 }
                             }
-                            val hasRoot = RootHelper.isRootAvailable()
-                            val hasShizuku = runCatching { ShizukuInstaller.isShizukuPermissionGranted() }.getOrDefault(false)
-                            val adbStageOnly = !hasRoot && !hasShizuku
-                            CloneBus.clear()
-                            CloneBus.pendingAdbStageDirs.clear()
-                            val intent = Intent(ctx, CloneService::class.java).apply {
-                                putExtra(CloneService.EXTRA_TARGET_PACKAGE, targetPkg)
-                                putExtra(CloneService.EXTRA_APP_LABEL, labelPrefix)
-                                putExtra(CloneService.EXTRA_CLONE_COUNT, count)
-                                putExtra(CloneService.EXTRA_ADD_NUMBER_NAME, true)
-                                putExtra(CloneService.EXTRA_ADD_NUMBER_ICON, true)
-                                putExtra(CloneService.EXTRA_HUE_ENABLED, true)
-                                putExtra(CloneService.EXTRA_ROOT_INSTALL, hasRoot)
-                                putExtra(CloneService.EXTRA_SHIZUKU_INSTALL, !hasRoot && hasShizuku)
-                                putExtra(CloneService.EXTRA_ADB_STAGE_ONLY, adbStageOnly)
-                                putExtra(CloneService.EXTRA_SILENT, true)
-                                if (emailsList.isNotEmpty()) {
-                                    putStringArrayListExtra(CloneService.EXTRA_BOUND_EMAILS, emailsList)
-                                    putIntegerArrayListExtra(CloneService.EXTRA_BOUND_BATCHES, batchesList)
+                            if (!LicenseManager.hasActiveInMemoryLease()) {
+                                JSONObject()
+                                    .put("ok", false)
+                                    .put("code", "LICENSE_REQUIRED")
+                                    .put("error", activationError.ifBlank { "يرجى تفعيل تطبيق E-Plus Cloner أولاً" })
+                            } else {
+                                val hasRoot = RootHelper.isRootAvailable()
+                                val hasShizuku = runCatching { ShizukuInstaller.isShizukuPermissionGranted() }.getOrDefault(false)
+                                val adbStageOnly = !hasRoot && !hasShizuku
+                                CloneBus.clear()
+                                CloneBus.pendingAdbStageDirs.clear()
+                                val intent = Intent(ctx, CloneService::class.java).apply {
+                                    putExtra(CloneService.EXTRA_TARGET_PACKAGE, targetPkg)
+                                    putExtra(CloneService.EXTRA_APP_LABEL, labelPrefix)
+                                    putExtra(CloneService.EXTRA_CLONE_COUNT, count)
+                                    putExtra(CloneService.EXTRA_ADD_NUMBER_NAME, true)
+                                    putExtra(CloneService.EXTRA_ADD_NUMBER_ICON, true)
+                                    putExtra(CloneService.EXTRA_HUE_ENABLED, true)
+                                    putExtra(CloneService.EXTRA_ROOT_INSTALL, hasRoot)
+                                    putExtra(CloneService.EXTRA_SHIZUKU_INSTALL, !hasRoot && hasShizuku)
+                                    putExtra(CloneService.EXTRA_ADB_STAGE_ONLY, adbStageOnly)
+                                    putExtra(CloneService.EXTRA_SILENT, true)
+                                    if (emailsList.isNotEmpty()) {
+                                        putStringArrayListExtra(CloneService.EXTRA_BOUND_EMAILS, emailsList)
+                                        putIntegerArrayListExtra(CloneService.EXTRA_BOUND_BATCHES, batchesList)
+                                    }
+                                }
+                                try {
+                                    ContextCompat.startForegroundService(ctx, intent)
+                                    JSONObject()
+                                        .put("ok", true)
+                                        .put("count", count)
+                                        .put("installEngine", if (hasRoot) "root" else if (hasShizuku) "shizuku" else "adb_stage")
+                                } catch (t: Throwable) {
+                                    JSONObject()
+                                        .put("ok", false)
+                                        .put("code", "FGS_START_BLOCKED")
+                                        .put("error", t.message ?: "تعذر بدء خدمة الاستنساخ في الخلفية")
                                 }
                             }
-                            ContextCompat.startForegroundService(ctx, intent)
-                            JSONObject()
-                                .put("ok", true)
-                                .put("count", count)
-                                .put("installEngine", if (hasRoot) "root" else if (hasShizuku) "shizuku" else "adb_stage")
                         }
                     }
                 }
@@ -256,11 +274,15 @@ class EPlusSyncProvider : ContentProvider() {
                     } else {
                         rawArg to (extras?.getBoolean("freeze", true) ?: true)
                     }
-                    val q = CloneIsolationGuard.activateExclusive(ctx, clonePkg, freezeSiblingsOnRoot = freeze)
-                    JSONObject()
-                        .put("ok", true)
-                        .put("privileged", q.privilegedEngineUsed)
-                        .put("quarantinedCount", q.quarantinedCount)
+                    if (clonePkg.isEmpty()) {
+                        JSONObject().put("ok", false).put("error", "clonePackage is required")
+                    } else {
+                        val q = CloneIsolationGuard.activateExclusive(ctx, clonePkg, freezeSiblingsOnRoot = freeze)
+                        JSONObject()
+                            .put("ok", true)
+                            .put("privileged", q.privilegedEngineUsed)
+                            .put("quarantinedCount", q.quarantinedCount)
+                    }
                 }
                 "quarantine_all" -> {
                     val rawArg = (arg ?: "").trim()

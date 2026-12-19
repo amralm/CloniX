@@ -70,6 +70,7 @@ public final class CloneLeaseGuard {
     private static volatile String sFilesDir = "";
     private static volatile long sLastCheckElapsedMs = 0L;
     private static volatile WeakReference<Activity> sForegroundActivity = new WeakReference<>(null);
+    private static volatile LeaseState sCachedState = null;
 
     private CloneLeaseGuard() {
     }
@@ -93,6 +94,11 @@ public final class CloneLeaseGuard {
             if (sLicenseKey.isEmpty() || sHostDeviceId.isEmpty()) {
                 return;
             }
+
+            // Preload persisted lease state off the main thread so onActivityResumed never does disk I/O.
+            Thread preload = new Thread(() -> sCachedState = readStateFromDisk(), "cf-lease-preload");
+            preload.setDaemon(true);
+            preload.start();
 
             app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
                 @Override
@@ -123,6 +129,9 @@ public final class CloneLeaseGuard {
 
                 @Override
                 public void onActivityDestroyed(Activity activity) {
+                    if (sForegroundActivity.get() == activity) {
+                        sForegroundActivity = new WeakReference<>(null);
+                    }
                 }
             });
         } catch (Throwable ignored) {
@@ -130,11 +139,11 @@ public final class CloneLeaseGuard {
     }
 
     private static void onForegroundResume(Activity activity) {
-        LeaseState state = readState();
+        LeaseState state = sCachedState;
         long nowWall = System.currentTimeMillis();
-        boolean currentlyBlocked = state.blocked
+        boolean currentlyBlocked = state != null && (state.blocked
                 || (state.serverExpiryMs > 0L && nowWall >= state.serverExpiryMs)
-                || (state.lastVerifiedWallMs > 0L && (nowWall - state.lastVerifiedWallMs) > OFFLINE_GRACE_MS);
+                || (state.lastVerifiedWallMs > 0L && (nowWall - state.lastVerifiedWallMs) > OFFLINE_GRACE_MS));
 
         long throttleMs = currentlyBlocked ? CHECK_INTERVAL_BLOCKED_MS : CHECK_INTERVAL_VALID_MS;
         long nowElapsed = SystemClock.elapsedRealtime();
@@ -154,6 +163,9 @@ public final class CloneLeaseGuard {
 
         Thread t = new Thread(() -> {
             try {
+                if (sCachedState == null) {
+                    sCachedState = readStateFromDisk();
+                }
                 verifyLiveInBackground();
             } finally {
                 sInFlight.set(false);
@@ -304,6 +316,14 @@ public final class CloneLeaseGuard {
     }
 
     private static LeaseState readState() {
+        LeaseState cached = sCachedState;
+        if (cached != null) return cached;
+        LeaseState loaded = readStateFromDisk();
+        sCachedState = loaded;
+        return loaded;
+    }
+
+    private static LeaseState readStateFromDisk() {
         LeaseState st = new LeaseState();
         if (sFilesDir == null || sFilesDir.isEmpty()) return st;
         File f = new File(sFilesDir, STATE_FILENAME);
@@ -323,18 +343,33 @@ public final class CloneLeaseGuard {
     }
 
     private static void writeState(boolean blocked, long lastVerifiedWallMs, long serverExpiryMs, String reason) {
+        LeaseState updated = new LeaseState();
+        updated.blocked = blocked;
+        updated.lastVerifiedWallMs = lastVerifiedWallMs;
+        updated.serverExpiryMs = serverExpiryMs;
+        updated.reason = reason != null ? reason : "";
+        sCachedState = updated;
+
         if (sFilesDir == null || sFilesDir.isEmpty()) return;
+        File tmp = new File(sFilesDir, STATE_FILENAME + ".tmp_" + System.nanoTime());
         try {
             JSONObject obj = new JSONObject();
             obj.put("blocked", blocked);
             obj.put("lastVerifiedWallMs", lastVerifiedWallMs);
             obj.put("serverExpiryMs", serverExpiryMs);
-            obj.put("reason", reason != null ? reason : "");
+            obj.put("reason", updated.reason);
             File f = new File(sFilesDir, STATE_FILENAME);
-            try (FileOutputStream fos = new FileOutputStream(f)) {
+            try (FileOutputStream fos = new FileOutputStream(tmp)) {
                 fos.write(obj.toString().getBytes(StandardCharsets.UTF_8));
             }
+            if (!tmp.renameTo(f)) {
+                try (FileOutputStream fos = new FileOutputStream(f)) {
+                    fos.write(obj.toString().getBytes(StandardCharsets.UTF_8));
+                }
+            }
         } catch (Throwable ignored) {
+        } finally {
+            if (tmp.exists()) tmp.delete();
         }
     }
 
@@ -368,20 +403,22 @@ public final class CloneLeaseGuard {
     }
 
     private static JSONObject postJson(String urlStr, JSONObject body) {
+        HttpURLConnection conn = null;
         try {
-            HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(10_000);
             conn.setReadTimeout(12_000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Accept", "application/json");
-            conn.setRequestProperty("User-Agent", "EPlusClonerRuntime/2.0.0");
+            conn.setRequestProperty("User-Agent", "EPlusClonerRuntime/2.3.0");
             try (OutputStreamWriter w = new OutputStreamWriter(conn.getOutputStream(), StandardCharsets.UTF_8)) {
                 w.write(body.toString());
                 w.flush();
             }
-            InputStream stream = (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300)
+            int code = conn.getResponseCode();
+            InputStream stream = (code >= 200 && code < 300)
                     ? conn.getInputStream() : conn.getErrorStream();
             if (stream == null) return null;
             StringBuilder sb = new StringBuilder();
@@ -396,6 +433,13 @@ public final class CloneLeaseGuard {
             return new JSONObject(text);
         } catch (Throwable t) {
             return null;
+        } finally {
+            if (conn != null) {
+                try {
+                    conn.disconnect();
+                } catch (Throwable ignored) {
+                }
+            }
         }
     }
 

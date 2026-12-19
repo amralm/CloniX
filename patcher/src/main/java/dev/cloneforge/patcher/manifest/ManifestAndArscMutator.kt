@@ -94,151 +94,155 @@ class ManifestAndArscMutator {
         customAppLabel: String
     ): MutationResult {
         val apkModule = ApkModule.loadApkFile(baseApkFile)
-        // Our mutations do not need resource resolution against the Android
-        // framework tables; skipping them avoids a heavy one-time load.
-        apkModule.setLoadDefaultFramework(false)
-        val manifest = apkModule.getAndroidManifest()
-            ?: throw IOException("APK has no AndroidManifest.xml: $baseApkFile")
-        val rootManifest: ResXmlElement = requireManifestElement(manifest)
+        try {
+            // Our mutations do not need resource resolution against the Android
+            // framework tables; skipping them avoids a heavy one-time load.
+            apkModule.setLoadDefaultFramework(false)
+            val manifest = apkModule.getAndroidManifest()
+                ?: throw IOException("APK has no AndroidManifest.xml: $baseApkFile")
+            val rootManifest: ResXmlElement = requireManifestElement(manifest)
 
-        val authorityMap = linkedMapOf<String, String>()
-        val permissionMap = linkedMapOf<String, String>()
-        val accountTypeMap = linkedMapOf<String, String>()
+            val authorityMap = linkedMapOf<String, String>()
+            val permissionMap = linkedMapOf<String, String>()
+            val accountTypeMap = linkedMapOf<String, String>()
 
-        // 1. Strip sharedUserId / sharedUserLabel / sharedUserMaxSdkVersion from <manifest>.
-        // Leaving sharedUserId causes INSTALL_FAILED_SHARED_USER_INCOMPATIBLE.
-        rootManifest.removeAttributesWithId(ATTR_SHARED_USER_ID)
-        rootManifest.removeAttributeIf { attr ->
-            val n = attr.getName()
-            n == NAME_SHARED_USER_ID || n == NAME_SHARED_USER_LABEL || n == NAME_SHARED_USER_MAX_SDK_VERSION
-        }
-
-        // 2. Rewrite <manifest package="...">.
-        manifest.setPackageName(clonePkg)
-
-        // 3. First pass on <permission>, <permission-group>, <permission-tree>
-        //    and build the permission map.
-        for (tagName in listOf(TAG_PERMISSION, TAG_PERMISSION_GROUP, TAG_PERMISSION_TREE)) {
-            val elements = CollectionUtil.toList(rootManifest.getElements(tagName))
-            for (el in elements) {
-                val nameAttr = el.searchAttributeByResourceId(ATTR_NAME)
-                val oldPerm = nameAttr?.getValueAsString()
-                if (!oldPerm.isNullOrBlank()) {
-                    val newPerm = "$oldPerm.$cloneSuffix"
-                    permissionMap[oldPerm] = newPerm
-                    nameAttr.setValueAsString(newPerm)
-                }
+            // 1. Strip sharedUserId / sharedUserLabel / sharedUserMaxSdkVersion from <manifest>.
+            // Leaving sharedUserId causes INSTALL_FAILED_SHARED_USER_INCOMPATIBLE.
+            rootManifest.removeAttributesWithId(ATTR_SHARED_USER_ID)
+            rootManifest.removeAttributeIf { attr ->
+                val n = attr.getName()
+                n == NAME_SHARED_USER_ID || n == NAME_SHARED_USER_LABEL || n == NAME_SHARED_USER_MAX_SDK_VERSION
             }
-        }
 
-        // 4. Rewrite <uses-permission> and <uses-permission-sdk-23>.
-        for (tagName in listOf(TAG_USES_PERMISSION, TAG_USES_PERMISSION_SDK_23)) {
-            val elements = CollectionUtil.toList(rootManifest.getElements(tagName))
-            for (el in elements) {
-                val nameAttr = el.searchAttributeByResourceId(ATTR_NAME)
-                val permVal = nameAttr?.getValueAsString()
-                if (!permVal.isNullOrBlank()) {
-                    val mapped = permissionMap[permVal]
-                        ?: if (permVal.startsWith("$origPkg.")) "$permVal.$cloneSuffix" else null
-                    if (mapped != null) {
-                        nameAttr.setValueAsString(mapped)
+            // 2. Rewrite <manifest package="...">.
+            manifest.setPackageName(clonePkg)
+
+            // 3. First pass on <permission>, <permission-group>, <permission-tree>
+            //    and build the permission map.
+            for (tagName in listOf(TAG_PERMISSION, TAG_PERMISSION_GROUP, TAG_PERMISSION_TREE)) {
+                val elements = CollectionUtil.toList(rootManifest.getElements(tagName))
+                for (el in elements) {
+                    val nameAttr = el.searchAttributeByResourceId(ATTR_NAME)
+                    val oldPerm = nameAttr?.getValueAsString()
+                    if (!oldPerm.isNullOrBlank()) {
+                        val newPerm = "$oldPerm.$cloneSuffix"
+                        permissionMap[oldPerm] = newPerm
+                        nameAttr.setValueAsString(newPerm)
                     }
                 }
             }
-        }
 
-        // 5. Mutate <application>.
-        val appElement = CollectionUtil.toList(rootManifest.getElements(TAG_APPLICATION))
-            .firstOrNull() ?: throw IOException("Missing <application> element in $baseApkFile")
-
-        // Do NOT force extractNativeLibs to false. If an app contains compressed .so files
-        // (e.g. Telegram, Forkgram), forcing extractNativeLibs=false causes Android PackageInstaller
-        // to fail with INSTALL_FAILED_INVALID_APK: Failed to extract native libraries, res=-2.
-
-        // Capture & replace application@android:name.
-        val appNameAttr = appElement.searchAttributeByResourceId(ATTR_NAME)
-        val rawOrigAppClass = appNameAttr?.getValueAsString()
-        val expandedOrigAppClass = rawOrigAppClass?.let { expandClassName(origPkg, it) }
-        appElement.getOrCreateAndroidAttribute("name", ATTR_NAME)
-            .setValueAsString(CfConstants.BOOTSTRAP_APPLICATION)
-
-        // Capture & replace application@android:appComponentFactory.
-        val factoryAttr = appElement.searchAttributeByResourceId(ATTR_APP_COMPONENT_FACTORY)
-        val rawOrigFactory = factoryAttr?.getValueAsString()
-        val expandedOrigFactory = rawOrigFactory?.let { expandClassName(origPkg, it) }
-        appElement.getOrCreateAndroidAttribute("appComponentFactory", ATTR_APP_COMPONENT_FACTORY)
-            .setValueAsString(CfConstants.BOOTSTRAP_FACTORY)
-
-        mutateProcessAndAffinity(appElement, origPkg, clonePkg)
-        mutateComponentPermissions(appElement, origPkg, cloneSuffix, permissionMap)
-
-        // 6. Traverse all component elements inside <application>.
-        for (comp in collectComponents(appElement)) {
-            // Expand android:name.
-            val compNameAttr = comp.searchAttributeByResourceId(ATTR_NAME)
-            val compName = compNameAttr?.getValueAsString()
-            if (!compName.isNullOrBlank()) {
-                compNameAttr.setValueAsString(expandClassName(origPkg, compName))
-            }
-
-            // Expand android:targetActivity on <activity-alias>.
-            if (comp.equalsName("activity-alias")) {
-                val targetAttr = comp.searchAttributeByResourceId(ATTR_TARGET_ACTIVITY)
-                val targetVal = targetAttr?.getValueAsString()
-                if (!targetVal.isNullOrBlank()) {
-                    targetAttr.setValueAsString(expandClassName(origPkg, targetVal))
-                }
-            }
-
-            // Mutate <provider> authorities and build the authority map.
-            if (comp.equalsName(TAG_PROVIDER)) {
-                val authAttr = comp.searchAttributeByResourceId(ATTR_AUTHORITIES)
-                val rawAuths = authAttr?.getValueAsString()
-                if (!rawAuths.isNullOrBlank()) {
-                    val mutatedAuths = rawAuths.split(";")
-                        .filter { it.isNotBlank() }
-                        .joinToString(";") { singleAuth ->
-                            val trimmed = singleAuth.trim()
-                            val newAuth = "$trimmed.$cloneSuffix"
-                            authorityMap[trimmed] = newAuth
-                            newAuth
+            // 4. Rewrite <uses-permission> and <uses-permission-sdk-23>.
+            for (tagName in listOf(TAG_USES_PERMISSION, TAG_USES_PERMISSION_SDK_23)) {
+                val elements = CollectionUtil.toList(rootManifest.getElements(tagName))
+                for (el in elements) {
+                    val nameAttr = el.searchAttributeByResourceId(ATTR_NAME)
+                    val permVal = nameAttr?.getValueAsString()
+                    if (!permVal.isNullOrBlank()) {
+                        val mapped = permissionMap[permVal]
+                            ?: if (permVal.startsWith("$origPkg.")) "$permVal.$cloneSuffix" else null
+                        if (mapped != null) {
+                            nameAttr.setValueAsString(mapped)
                         }
-                    authAttr.setValueAsString(mutatedAuths)
+                    }
                 }
             }
 
-            mutateProcessAndAffinity(comp, origPkg, clonePkg)
-            mutateComponentPermissions(comp, origPkg, cloneSuffix, permissionMap)
+            // 5. Mutate <application>.
+            val appElement = CollectionUtil.toList(rootManifest.getElements(TAG_APPLICATION))
+                .firstOrNull() ?: throw IOException("Missing <application> element in $baseApkFile")
+
+            // Do NOT force extractNativeLibs to false. If an app contains compressed .so files
+            // (e.g. Telegram, Forkgram), forcing extractNativeLibs=false causes Android PackageInstaller
+            // to fail with INSTALL_FAILED_INVALID_APK: Failed to extract native libraries, res=-2.
+
+            // Capture & replace application@android:name.
+            val appNameAttr = appElement.searchAttributeByResourceId(ATTR_NAME)
+            val rawOrigAppClass = appNameAttr?.getValueAsString()
+            val expandedOrigAppClass = rawOrigAppClass?.let { expandClassName(origPkg, it) }
+            appElement.getOrCreateAndroidAttribute("name", ATTR_NAME)
+                .setValueAsString(CfConstants.BOOTSTRAP_APPLICATION)
+
+            // Capture & replace application@android:appComponentFactory.
+            val factoryAttr = appElement.searchAttributeByResourceId(ATTR_APP_COMPONENT_FACTORY)
+            val rawOrigFactory = factoryAttr?.getValueAsString()
+            val expandedOrigFactory = rawOrigFactory?.let { expandClassName(origPkg, it) }
+            appElement.getOrCreateAndroidAttribute("appComponentFactory", ATTR_APP_COMPONENT_FACTORY)
+                .setValueAsString(CfConstants.BOOTSTRAP_FACTORY)
+
+            mutateProcessAndAffinity(appElement, origPkg, clonePkg)
+            mutateComponentPermissions(appElement, origPkg, cloneSuffix, permissionMap)
+
+            // 6. Traverse all component elements inside <application>.
+            for (comp in collectComponents(appElement)) {
+                // Expand android:name.
+                val compNameAttr = comp.searchAttributeByResourceId(ATTR_NAME)
+                val compName = compNameAttr?.getValueAsString()
+                if (!compName.isNullOrBlank()) {
+                    compNameAttr.setValueAsString(expandClassName(origPkg, compName))
+                }
+
+                // Expand android:targetActivity on <activity-alias>.
+                if (comp.equalsName("activity-alias")) {
+                    val targetAttr = comp.searchAttributeByResourceId(ATTR_TARGET_ACTIVITY)
+                    val targetVal = targetAttr?.getValueAsString()
+                    if (!targetVal.isNullOrBlank()) {
+                        targetAttr.setValueAsString(expandClassName(origPkg, targetVal))
+                    }
+                }
+
+                // Mutate <provider> authorities and build the authority map.
+                if (comp.equalsName(TAG_PROVIDER)) {
+                    val authAttr = comp.searchAttributeByResourceId(ATTR_AUTHORITIES)
+                    val rawAuths = authAttr?.getValueAsString()
+                    if (!rawAuths.isNullOrBlank()) {
+                        val mutatedAuths = rawAuths.split(";")
+                            .filter { it.isNotBlank() }
+                            .joinToString(";") { singleAuth ->
+                                val trimmed = singleAuth.trim()
+                                val newAuth = "$trimmed.$cloneSuffix"
+                                authorityMap[trimmed] = newAuth
+                                newAuth
+                            }
+                        authAttr.setValueAsString(mutatedAuths)
+                    }
+                }
+
+                mutateProcessAndAffinity(comp, origPkg, clonePkg)
+                mutateComponentPermissions(comp, origPkg, cloneSuffix, permissionMap)
+            }
+
+            // 7. Inject CloneForge bootstrap <meta-data> tags into <application>.
+            injectMetaData(appElement, CfConstants.META_ORIG_PACKAGE, origPkg)
+            injectMetaData(appElement, CfConstants.META_CLONE_PACKAGE, clonePkg)
+            injectMetaData(appElement, CfConstants.META_CLONE_SUFFIX, cloneSuffix)
+            if (!expandedOrigAppClass.isNullOrBlank()) {
+                injectMetaData(appElement, CfConstants.META_ORIG_APPLICATION, expandedOrigAppClass)
+            }
+            if (!expandedOrigFactory.isNullOrBlank()) {
+                injectMetaData(appElement, CfConstants.META_ORIG_FACTORY, expandedOrigFactory)
+            }
+
+            // 8. Patch the app label and launcher activity labels.
+            patchApplicationAndLauncherLabels(appElement, customAppLabel)
+
+            // 9. Mutate account-authenticator, sync-adapter, and searchable XML resources (spec §8).
+            mutateResXmlFiles(apkModule, origPkg, cloneSuffix, authorityMap, accountTypeMap)
+
+            writeApkSafe(apkModule, baseApkFile)
+
+            return MutationResult(
+                originalPackage = origPkg,
+                mutatedPackage = clonePkg,
+                originalApplicationClass = expandedOrigAppClass,
+                originalAppComponentFactory = expandedOrigFactory,
+                authorityMap = authorityMap,
+                permissionMap = permissionMap,
+                accountTypeMap = accountTypeMap
+            )
+        } finally {
+            runCatching { apkModule.close() }
         }
-
-        // 7. Inject CloneForge bootstrap <meta-data> tags into <application>.
-        injectMetaData(appElement, CfConstants.META_ORIG_PACKAGE, origPkg)
-        injectMetaData(appElement, CfConstants.META_CLONE_PACKAGE, clonePkg)
-        injectMetaData(appElement, CfConstants.META_CLONE_SUFFIX, cloneSuffix)
-        if (!expandedOrigAppClass.isNullOrBlank()) {
-            injectMetaData(appElement, CfConstants.META_ORIG_APPLICATION, expandedOrigAppClass)
-        }
-        if (!expandedOrigFactory.isNullOrBlank()) {
-            injectMetaData(appElement, CfConstants.META_ORIG_FACTORY, expandedOrigFactory)
-        }
-
-        // 8. Patch the app label and launcher activity labels.
-        patchApplicationAndLauncherLabels(appElement, customAppLabel)
-
-        // 9. Mutate account-authenticator, sync-adapter, and searchable XML resources (spec §8).
-        mutateResXmlFiles(apkModule, origPkg, cloneSuffix, authorityMap, accountTypeMap)
-
-        writeApkSafe(apkModule, baseApkFile)
-
-        return MutationResult(
-            originalPackage = origPkg,
-            mutatedPackage = clonePkg,
-            originalApplicationClass = expandedOrigAppClass,
-            originalAppComponentFactory = expandedOrigFactory,
-            authorityMap = authorityMap,
-            permissionMap = permissionMap,
-            accountTypeMap = accountTypeMap
-        )
     }
 
     /**
@@ -256,45 +260,62 @@ class ManifestAndArscMutator {
         accountTypeMap: MutableMap<String, String> = linkedMapOf(),
     ) {
         val splitModule = ApkModule.loadApkFile(splitApkFile)
-        splitModule.setLoadDefaultFramework(false)
-        val manifest = splitModule.getAndroidManifest()
-            ?: throw IOException("Split APK has no AndroidManifest.xml: $splitApkFile")
-        val rootManifest = requireManifestElement(manifest)
+        try {
+            splitModule.setLoadDefaultFramework(false)
+            val manifest = splitModule.getAndroidManifest()
+                ?: throw IOException("Split APK has no AndroidManifest.xml: $splitApkFile")
+            val rootManifest = requireManifestElement(manifest)
 
-        rootManifest.removeAttributesWithId(ATTR_SHARED_USER_ID)
-        manifest.setPackageName(clonePkg)
-
-        // Expand any relative component names if the feature split declares components.
-        val appElement = CollectionUtil.toList(rootManifest.getElements(TAG_APPLICATION)).firstOrNull()
-        if (appElement != null) {
-            for (comp in collectComponents(appElement)) {
-                val nameAttr = comp.searchAttributeByResourceId(ATTR_NAME)
-                val compName = nameAttr?.getValueAsString()
-                if (!compName.isNullOrBlank()) {
-                    nameAttr.setValueAsString(expandClassName(origPkg, compName))
-                }
-                if (comp.equalsName(TAG_PROVIDER)) {
-                    val authAttr = comp.searchAttributeByResourceId(ATTR_AUTHORITIES)
-                    val rawAuths = authAttr?.getValueAsString()
-                    if (!rawAuths.isNullOrBlank()) {
-                        val mutated = rawAuths.split(";")
-                            .filter { it.isNotBlank() }
-                            .joinToString(";") { single ->
-                                val trimmed = single.trim()
-                                val mapped = authorityMap[trimmed] ?: "$trimmed.$cloneSuffix"
-                                authorityMap[trimmed] = mapped
-                                mapped
-                            }
-                        authAttr.setValueAsString(mutated)
-                    }
-                }
-                mutateComponentPermissions(comp, origPkg, cloneSuffix, permissionMap)
+            rootManifest.removeAttributesWithId(ATTR_SHARED_USER_ID)
+            rootManifest.removeAttributeIf { attr ->
+                val n = attr.getName()
+                n == NAME_SHARED_USER_ID || n == NAME_SHARED_USER_LABEL || n == NAME_SHARED_USER_MAX_SDK_VERSION
             }
+            manifest.setPackageName(clonePkg)
+
+            // Expand any relative component names if the feature split declares components.
+            val appElement = CollectionUtil.toList(rootManifest.getElements(TAG_APPLICATION)).firstOrNull()
+            if (appElement != null) {
+                mutateProcessAndAffinity(appElement, origPkg, clonePkg)
+                for (comp in collectComponents(appElement)) {
+                    val nameAttr = comp.searchAttributeByResourceId(ATTR_NAME)
+                    val compName = nameAttr?.getValueAsString()
+                    if (!compName.isNullOrBlank()) {
+                        nameAttr.setValueAsString(expandClassName(origPkg, compName))
+                    }
+                    if (comp.equalsName("activity-alias")) {
+                        val targetAttr = comp.searchAttributeByResourceId(ATTR_TARGET_ACTIVITY)
+                        val targetVal = targetAttr?.getValueAsString()
+                        if (!targetVal.isNullOrBlank()) {
+                            targetAttr.setValueAsString(expandClassName(origPkg, targetVal))
+                        }
+                    }
+                    if (comp.equalsName(TAG_PROVIDER)) {
+                        val authAttr = comp.searchAttributeByResourceId(ATTR_AUTHORITIES)
+                        val rawAuths = authAttr?.getValueAsString()
+                        if (!rawAuths.isNullOrBlank()) {
+                            val mutated = rawAuths.split(";")
+                                .filter { it.isNotBlank() }
+                                .joinToString(";") { single ->
+                                    val trimmed = single.trim()
+                                    val mapped = authorityMap[trimmed] ?: "$trimmed.$cloneSuffix"
+                                    authorityMap[trimmed] = mapped
+                                    mapped
+                                }
+                            authAttr.setValueAsString(mutated)
+                        }
+                    }
+                    mutateProcessAndAffinity(comp, origPkg, clonePkg)
+                    mutateComponentPermissions(comp, origPkg, cloneSuffix, permissionMap)
+                }
+            }
+
+            mutateResXmlFiles(splitModule, origPkg, cloneSuffix, authorityMap, accountTypeMap)
+
+            writeApkSafe(splitModule, splitApkFile)
+        } finally {
+            runCatching { splitModule.close() }
         }
-
-        mutateResXmlFiles(splitModule, origPkg, cloneSuffix, authorityMap, accountTypeMap)
-
-        writeApkSafe(splitModule, splitApkFile)
     }
 
     // --------------------------------------------------------------
@@ -367,7 +388,9 @@ class ManifestAndArscMutator {
     }
 
     private fun injectMetaData(appElement: ResXmlElement, key: String, value: String) {
-        val metaEl = appElement.newElement(TAG_META_DATA)
+        val existing = CollectionUtil.toList(appElement.getElements(TAG_META_DATA))
+            .firstOrNull { it.searchAttributeByResourceId(ATTR_NAME)?.getValueAsString() == key }
+        val metaEl = existing ?: appElement.newElement(TAG_META_DATA)
         metaEl.getOrCreateAndroidAttribute("name", ATTR_NAME).setValueAsString(key)
         metaEl.getOrCreateAndroidAttribute("value", ATTR_META_VALUE).setValueAsString(value)
     }

@@ -1,6 +1,7 @@
 package dev.cloneforge.runtime.engine;
 
 import android.util.JsonReader;
+import android.util.JsonToken;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -44,23 +45,26 @@ public final class CfConfig {
         }
         JsonReader reader = new JsonReader(new InputStreamReader(in, StandardCharsets.UTF_8));
         try {
+            if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+                return cfg;
+            }
             reader.beginObject();
             while (reader.hasNext()) {
                 String name = reader.nextName();
                 if ("engine_version".equals(name)) {
-                    cfg.engineVersion = reader.nextString();
+                    cfg.engineVersion = readStringOrEmpty(reader);
                 } else if ("orig_pkg".equals(name)) {
-                    cfg.origPkg = reader.nextString();
+                    cfg.origPkg = readStringOrEmpty(reader);
                 } else if ("clone_pkg".equals(name)) {
-                    cfg.clonePkg = reader.nextString();
+                    cfg.clonePkg = readStringOrEmpty(reader);
                 } else if ("clone_suffix".equals(name)) {
-                    cfg.cloneSuffix = reader.nextString();
+                    cfg.cloneSuffix = readStringOrEmpty(reader);
                 } else if ("orig_application".equals(name)) {
-                    cfg.origApplication = reader.nextString();
+                    cfg.origApplication = readStringOrEmpty(reader);
                 } else if ("orig_factory".equals(name)) {
-                    cfg.origFactory = reader.nextString();
+                    cfg.origFactory = readStringOrEmpty(reader);
                 } else if ("lease_binding".equals(name)) {
-                    cfg.leaseBinding = reader.nextString();
+                    cfg.leaseBinding = readStringOrEmpty(reader);
                 } else if ("authority_map".equals(name)) {
                     cfg.authorityMap = readStringMap(reader);
                 } else if ("permission_map".equals(name)) {
@@ -74,17 +78,48 @@ public final class CfConfig {
             reader.endObject();
         } catch (Exception e) {
             // Malformed config: keep defaults; hooks degrade accordingly.
+        } finally {
+            try {
+                reader.close();
+            } catch (Throwable ignored) {
+            }
         }
         return cfg;
     }
 
+    private static String readStringOrEmpty(JsonReader reader) throws IOException {
+        JsonToken token = reader.peek();
+        if (token == JsonToken.NULL) {
+            reader.nextNull();
+            return "";
+        }
+        if (token == JsonToken.STRING || token == JsonToken.NUMBER) {
+            return reader.nextString();
+        }
+        if (token == JsonToken.BOOLEAN) {
+            return String.valueOf(reader.nextBoolean());
+        }
+        reader.skipValue();
+        return "";
+    }
+
     private static Map<String, String> readStringMap(JsonReader reader) throws IOException {
         Map<String, String> map = new HashMap<>();
+        if (reader.peek() == JsonToken.NULL) {
+            reader.nextNull();
+            return map;
+        }
+        if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+            reader.skipValue();
+            return map;
+        }
         reader.beginObject();
         while (reader.hasNext()) {
             String key = reader.nextName();
-            String value = reader.nextString();
-            map.put(key, value);
+            String value = readStringOrEmpty(reader);
+            if (!value.isEmpty()) {
+                map.put(key, value);
+            }
         }
         reader.endObject();
         return map;

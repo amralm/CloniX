@@ -34,7 +34,6 @@ class CloneHistoryStore(context: Context) {
      * Adds or updates a clone in history while preserving existing metadata unless overridden.
      * Enforces strict 1-to-1 email uniqueness across clones of the same original package.
      */
-    @Synchronized
     fun addClone(
         originalPackage: String,
         clonePackage: String,
@@ -44,9 +43,9 @@ class CloneHistoryStore(context: Context) {
         batchNumber: Int? = null,
         deviceModelSummary: String? = null,
         isQuarantined: Boolean? = null
-    ) {
+    ) = synchronized(storeLock) {
         if (originalPackage.isBlank() || clonePackage.isBlank()) return
-        val currentAll = clones()
+        val currentAll = decode(prefs.getString(KEY_CLONES, null))
         val prev = currentAll.firstOrNull { it.clonePackage == clonePackage }
         val normalizedEmail = (boundEmail ?: prev?.boundEmail.orEmpty()).trim().lowercase()
 
@@ -79,16 +78,15 @@ class CloneHistoryStore(context: Context) {
         persist(list.take(MAX_ENTRIES))
     }
 
-    @Synchronized
     fun updateCloneMetadata(
         clonePackage: String,
         boundEmail: String? = null,
         batchNumber: Int? = null,
         deviceModelSummary: String? = null,
         isQuarantined: Boolean? = null
-    ) {
+    ) = synchronized(storeLock) {
         if (clonePackage.isBlank()) return
-        val all = clones()
+        val all = decode(prefs.getString(KEY_CLONES, null))
         val target = all.firstOrNull { it.clonePackage == clonePackage } ?: return
         val nextEmail = (boundEmail ?: target.boundEmail).trim().lowercase()
         val nextList = all.map { entry ->
@@ -111,14 +109,15 @@ class CloneHistoryStore(context: Context) {
         persist(nextList)
     }
 
-    @Synchronized
-    fun removeClone(clonePackage: String) {
+    fun removeClone(clonePackage: String) = synchronized(storeLock) {
         if (clonePackage.isBlank()) return
-        val existing = clones().filterNot { it.clonePackage == clonePackage }
+        val existing = decode(prefs.getString(KEY_CLONES, null)).filterNot { it.clonePackage == clonePackage }
         persist(existing)
     }
 
-    fun clones(): List<CloneEntry> = decode(prefs.getString(KEY_CLONES, null))
+    fun clones(): List<CloneEntry> = synchronized(storeLock) {
+        decode(prefs.getString(KEY_CLONES, null))
+    }
 
     fun clonesOf(originalPackage: String): List<CloneEntry> =
         clones().filter { it.originalPackage == originalPackage }
@@ -181,6 +180,7 @@ class CloneHistoryStore(context: Context) {
     }
 
     private companion object {
+        val storeLock = Any()
         const val KEY_CLONES = "clones"
         const val KEY_ORIG = "orig"
         const val KEY_PKG = "pkg"

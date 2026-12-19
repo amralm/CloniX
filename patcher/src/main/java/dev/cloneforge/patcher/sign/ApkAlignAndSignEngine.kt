@@ -45,6 +45,7 @@ class ApkAlignAndSignEngine(private val keystoreDir: File) {
 
     companion object {
         private const val TAG = "CloneForgeSign"
+        private val keystoreLock = Any()
 
         private const val KEY_ALGORITHM = "RSA"
         private const val KEY_SIZE = 2048
@@ -63,7 +64,7 @@ class ApkAlignAndSignEngine(private val keystoreDir: File) {
      * so future updates are signed with a consistent identity and can be
      * installed in-place without INSTALL_PARSE_FAILED_NO_CERTIFICATES.
      */
-    fun getOrCreateSignerConfig(aliasKey: String): ApkSigner.SignerConfig {
+    fun getOrCreateSignerConfig(aliasKey: String): ApkSigner.SignerConfig = synchronized(keystoreLock) {
         val ksFile = File(keystoreDir, CfConstants.KEYSTORE_FILE)
         val ksPassword = CfConstants.KEYSTORE_PASSWORD.toCharArray()
         // Android's default KeyStore type is BKS.
@@ -85,7 +86,16 @@ class ApkAlignAndSignEngine(private val keystoreDir: File) {
             val keyPair = generateKeyPair()
             val certificate = generateSelfSignedCertificate(keyPair)
             keyStore.setKeyEntry(aliasKey, keyPair.private, ksPassword, arrayOf(certificate))
-            ksFile.outputStream().use { keyStore.store(it, ksPassword) }
+            val tmpFile = File(keystoreDir, "${CfConstants.KEYSTORE_FILE}.tmp_${System.nanoTime()}")
+            try {
+                tmpFile.outputStream().use { keyStore.store(it, ksPassword) }
+                if (!tmpFile.renameTo(ksFile)) {
+                    tmpFile.copyTo(ksFile, overwrite = true)
+                    tmpFile.delete()
+                }
+            } finally {
+                if (tmpFile.exists()) tmpFile.delete()
+            }
         }
 
         val privateKey = keyStore.getKey(aliasKey, ksPassword) as PrivateKey
@@ -128,7 +138,7 @@ class ApkAlignAndSignEngine(private val keystoreDir: File) {
         val dn = "CN=CloneForge Engine,O=CloneForge,C=US"
         val issuer = X500Name(dn)
         val subject = X500Name(dn)
-        val serial = BigInteger.valueOf(now)
+        val serial = BigInteger(63, SecureRandom()).max(BigInteger.ONE)
         val sha256WithRSA = AlgorithmIdentifier(
             PKCSObjectIdentifiers.sha256WithRSAEncryption,
             DERNull.INSTANCE

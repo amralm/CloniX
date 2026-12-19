@@ -265,16 +265,19 @@ private:
                 continue;
             }
             const auto& str_sh = shdrs[sh.sh_link];
-            auto strtab = base + str_sh.sh_offset;
-            size_t strtab_size = str_sh.sh_size;
-            if (sh.sh_offset + sh.sh_size > size_) {
+            if (sh.sh_offset > size_ || sh.sh_size > size_ - sh.sh_offset) {
                 continue;
             }
+            if (str_sh.sh_offset > size_ || str_sh.sh_size > size_ - str_sh.sh_offset) {
+                continue;
+            }
+            auto strtab = base + str_sh.sh_offset;
+            size_t strtab_size = str_sh.sh_size;
             auto syms = reinterpret_cast<const SymT*>(base + sh.sh_offset);
             size_t count = sh.sh_size / sh.sh_entsize;
             for (size_t s = 0; s < count; s++) {
                 const SymT& sym = syms[s];
-                if (sym.st_name >= strtab_size) {
+                if (sym.st_name >= strtab_size || name_len >= strtab_size - sym.st_name) {
                     continue;
                 }
                 const char* sym_name = reinterpret_cast<const char*>(strtab + sym.st_name);
@@ -307,14 +310,15 @@ private:
             if (sh.sh_type != SHT_SYMTAB && sh.sh_type != SHT_DYNSYM) continue;
             if (sh.sh_link >= shnum || sh.sh_entsize == 0) continue;
             const auto& str_sh = shdrs[sh.sh_link];
+            if (sh.sh_offset > size_ || sh.sh_size > size_ - sh.sh_offset) continue;
+            if (str_sh.sh_offset > size_ || str_sh.sh_size > size_ - str_sh.sh_offset) continue;
             auto strtab = base + str_sh.sh_offset;
             size_t strtab_size = str_sh.sh_size;
-            if (sh.sh_offset + sh.sh_size > size_) continue;
             auto syms = reinterpret_cast<const SymT*>(base + sh.sh_offset);
             size_t count = sh.sh_size / sh.sh_entsize;
             for (size_t s = 0; s < count; s++) {
                 const SymT& sym = syms[s];
-                if (sym.st_name >= strtab_size) continue;
+                if (sym.st_name >= strtab_size || prefix_len > strtab_size - sym.st_name) continue;
                 const char* sym_name = reinterpret_cast<const char*>(strtab + sym.st_name);
                 if (strncmp(sym_name, prefix, prefix_len) == 0 && sym.st_value != 0) {
                     return reinterpret_cast<void*>(sym.st_value);
@@ -409,11 +413,14 @@ static void applyNativeHiddenApiExemptions(JNIEnv* env) {
     jstring prefix = env->NewStringUTF("L");
     if (prefix == nullptr) {
         if (env->ExceptionCheck()) env->ExceptionClear();
+        env->DeleteLocalRef(strClass);
         return;
     }
     jobjectArray arr = env->NewObjectArray(1, strClass, prefix);
     if (arr == nullptr) {
         if (env->ExceptionCheck()) env->ExceptionClear();
+        env->DeleteLocalRef(prefix);
+        env->DeleteLocalRef(strClass);
         return;
     }
     fn(env, nullptr, arr);
@@ -423,6 +430,9 @@ static void applyNativeHiddenApiExemptions(JNIEnv* env) {
     } else {
         LOGI("lsplant: native VMRuntime_setHiddenApiExemptions applied successfully");
     }
+    env->DeleteLocalRef(arr);
+    env->DeleteLocalRef(prefix);
+    env->DeleteLocalRef(strClass);
 }
 
 static bool lsplantInitOnce(JNIEnv* env) {

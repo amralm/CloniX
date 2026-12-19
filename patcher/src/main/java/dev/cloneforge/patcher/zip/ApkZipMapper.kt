@@ -205,7 +205,8 @@ object ApkZipMapper {
     fun highestDexIndex(entries: List<RawZipEntry>): Int {
         var max = 0
         for (entry in entries) {
-            val match = DEX_NAME_REGEX.find(entry.name.substringAfterLast('/')) ?: continue
+            if ('/' in entry.name) continue
+            val match = DEX_NAME_REGEX.find(entry.name) ?: continue
             val digits = match.groupValues[1]
             val idx = if (digits.isEmpty()) 1 else digits.toIntOrNull() ?: continue
             if (idx > max) max = idx
@@ -297,53 +298,60 @@ object ApkZipMapper {
             outputFile.name + ".tmp_" + System.nanoTime()
         )
 
-        RandomAccessFile(sourceApk, "r").use { src ->
-            val out = LeWriter(java.io.BufferedOutputStream(tmp.outputStream(), 256 * 1024))
-            try {
-                var offset = 0L
-                val records = ArrayList<CdRecord>(entries.size + appended.size)
+        var finalized = false
+        try {
+            RandomAccessFile(sourceApk, "r").use { src ->
+                val out = LeWriter(java.io.BufferedOutputStream(tmp.outputStream(), 256 * 1024))
+                try {
+                    var offset = 0L
+                    val records = ArrayList<CdRecord>(entries.size + appended.size)
 
-                // 1. Surviving source entries: raw compressed payload copied
-                //    verbatim from source, headers freshly written so alignment
-                //    padding can be recomputed.
-                for (e in copyList) {
-                    val nameBytes = e.name.toByteArray(Charsets.UTF_8)
-                    val alignment = alignmentForName(e.name, e.method)
-                    val pad = alignmentPadding(offset + LFH_FIXED + nameBytes.size, alignment)
-                    writeCopiedLfh(out, nameBytes, pad, e)
-                    if (pad > 0) out.writeZeros(pad)
-                    streamSource(src, e.dataOffset, e.compressedSize, out)
-                    records.add(recordOf(e, e.method, e.crc, e.compressedSize, e.uncompressedSize, offset))
-                    offset += LFH_FIXED + nameBytes.size + pad + e.compressedSize
+                    // 1. Surviving source entries: raw compressed payload copied
+                    //    verbatim from source, headers freshly written so alignment
+                    //    padding can be recomputed.
+                    for (e in copyList) {
+                        val nameBytes = e.name.toByteArray(Charsets.UTF_8)
+                        val alignment = alignmentForName(e.name, e.method)
+                        val pad = alignmentPadding(offset + LFH_FIXED + nameBytes.size, alignment)
+                        writeCopiedLfh(out, nameBytes, pad, e)
+                        if (pad > 0) out.writeZeros(pad)
+                        streamSource(src, e.dataOffset, e.compressedSize, out)
+                        records.add(recordOf(e, e.method, e.crc, e.compressedSize, e.uncompressedSize, offset))
+                        offset += LFH_FIXED + nameBytes.size + pad + e.compressedSize
+                    }
+
+                    // 2. Replaced source entries: fresh payload bytes, method forced
+                    //    to STORED for .png/.so (they are already-compressed formats
+                    //    or need mmap alignment), otherwise preserving the source method.
+                    for (e in replacementList) {
+                        val raw = replaced.getValue(e.name)
+                        val method = replacedMethod(e.name, e.method)
+                        offset = writeFreshEntry(out, records, method, raw, e.name, offset,
+                            alignmentForName(e.name, method), e)
+                    }
+
+                    // 3. Appended entries.
+                    for (spec in appended) {
+                        offset = writeAppendedEntry(out, records, spec, offset)
+                    }
+
+                    // 4. Central directory + EOCD.
+                    val cdOffset = offset
+                    val cdSize = writeCentralDirectory(out, records)
+                    writeEocd(out, records, cdOffset, cdSize)
+                } finally {
+                    out.close()
                 }
-
-                // 2. Replaced source entries: fresh payload bytes, method forced
-                //    to STORED for .png/.so (they are already-compressed formats
-                //    or need mmap alignment), otherwise preserving the source method.
-                for (e in replacementList) {
-                    val raw = replaced.getValue(e.name)
-                    val method = replacedMethod(e.name, e.method)
-                    offset = writeFreshEntry(out, records, method, raw, e.name, offset,
-                        alignmentForName(e.name, method), e)
-                }
-
-                // 3. Appended entries.
-                for (spec in appended) {
-                    offset = writeAppendedEntry(out, records, spec, offset)
-                }
-
-                // 4. Central directory + EOCD.
-                val cdOffset = offset
-                val cdSize = writeCentralDirectory(out, records)
-                writeEocd(out, records, cdOffset, cdSize)
-            } finally {
-                out.close()
             }
-        }
 
-        if (!renameFile(tmp, outputFile)) {
-            tmp.delete()
-            throw IOException("Unable to finalize rebuilt APK at $outputFile")
+            if (!renameFile(tmp, outputFile)) {
+                throw IOException("Unable to finalize rebuilt APK at $outputFile")
+            }
+            finalized = true
+        } finally {
+            if (!finalized && tmp.exists()) {
+                tmp.delete()
+            }
         }
     }
 
@@ -450,7 +458,15 @@ object ApkZipMapper {
     ): Long {
         val file = spec.file
         if (file != null) {
-            val alignment = maxOf(spec.alignment, alignmentForName(spec.name, spec.method))
+            if (spec.method == METHOD_DEFLATED) {
+                val raw = file.readBytes()
+                return writeFreshEntry(
+                    out, records, METHOD_DEFLATED, raw, spec.name, startOffset,
+                    maxOf(spec.alignment, alignmentForName(spec.name, METHOD_DEFLATED)), null
+                )
+            }
+            val method = METHOD_STORED
+            val alignment = maxOf(spec.alignment, alignmentForName(spec.name, method))
             val uncompressedSize = file.length()
             val nameBytes = spec.name.toByteArray(Charsets.UTF_8)
             val pad = alignmentPadding(startOffset + LFH_FIXED + nameBytes.size, alignment)
@@ -460,7 +476,7 @@ object ApkZipMapper {
             out.writeInt(SIG_LFH.toLong())
             out.writeShort(20)
             out.writeShort(FLAG_UTF8)
-            out.writeShort(spec.method)
+            out.writeShort(method)
             out.writeShort(DOS_TIME)
             out.writeShort(DOS_DATE)
             out.writeInt(crc)
@@ -482,7 +498,7 @@ object ApkZipMapper {
             records.add(
                 CdRecord(
                     name = spec.name,
-                    method = spec.method,
+                    method = method,
                     crc = crc,
                     compressedSize = compressedSize,
                     uncompressedSize = uncompressedSize,

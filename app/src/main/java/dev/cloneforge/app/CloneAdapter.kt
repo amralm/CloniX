@@ -4,6 +4,7 @@ import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.Drawable
+import android.util.LruCache
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -16,17 +17,18 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.checkbox.MaterialCheckBox
-import java.io.File
 
 data class CloneItem(
     val entry: CloneHistoryStore.CloneEntry,
-    val isInstalled: Boolean
+    val isInstalled: Boolean,
+    val hasApk: Boolean = false
 )
 
 class CloneAdapter(
     private val onOpenClick: (CloneHistoryStore.CloneEntry) -> Unit,
     private val onInstallClick: (CloneHistoryStore.CloneEntry) -> Unit,
     private val onUninstallClick: (CloneHistoryStore.CloneEntry) -> Unit,
+    private val onRemoveClick: (CloneHistoryStore.CloneEntry) -> Unit,
     private val onSelectionChanged: (selectedCount: Int) -> Unit,
     private val onCardClick: ((CloneHistoryStore.CloneEntry) -> Unit)? = null,
     private val onBindAccountClick: ((CloneHistoryStore.CloneEntry) -> Unit)? = null
@@ -35,6 +37,12 @@ class CloneAdapter(
     val selectedClonePackages = LinkedHashSet<String>()
     var isSelectionMode: Boolean = false
         private set
+
+    private val iconCache = LruCache<String, Drawable>(64)
+
+    fun clearIconCache() {
+        iconCache.evictAll()
+    }
 
     fun setSelectionMode(enabled: Boolean) {
         if (isSelectionMode != enabled) {
@@ -95,7 +103,7 @@ class CloneAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): CloneViewHolder {
         val view = LayoutInflater.from(parent.context).inflate(R.layout.item_clone, parent, false)
-        return CloneViewHolder(view, onOpenClick, onInstallClick, onUninstallClick, onCardClick, onBindAccountClick)
+        return CloneViewHolder(view, iconCache, onOpenClick, onInstallClick, onUninstallClick, onRemoveClick, onCardClick, onBindAccountClick)
     }
 
     override fun onBindViewHolder(holder: CloneViewHolder, position: Int) {
@@ -115,9 +123,11 @@ class CloneAdapter(
 
     class CloneViewHolder(
         itemView: View,
+        private val iconCache: LruCache<String, Drawable>,
         private val onOpenClick: (CloneHistoryStore.CloneEntry) -> Unit,
         private val onInstallClick: (CloneHistoryStore.CloneEntry) -> Unit,
         private val onUninstallClick: (CloneHistoryStore.CloneEntry) -> Unit,
+        private val onRemoveClick: (CloneHistoryStore.CloneEntry) -> Unit,
         private val onCardClick: ((CloneHistoryStore.CloneEntry) -> Unit)?,
         private val onBindAccountClick: ((CloneHistoryStore.CloneEntry) -> Unit)?
     ) : RecyclerView.ViewHolder(itemView) {
@@ -133,6 +143,7 @@ class CloneAdapter(
         private val launchBtn: MaterialButton = itemView.findViewById(R.id.btn_clone_launch)
         private val installBtn: MaterialButton = itemView.findViewById(R.id.btn_clone_install)
         private val uninstallBtn: MaterialButton = itemView.findViewById(R.id.btn_clone_uninstall)
+        private val removeBtn: MaterialButton = itemView.findViewById(R.id.btn_clone_remove)
 
         fun bind(
             item: CloneItem,
@@ -183,16 +194,22 @@ class CloneAdapter(
                 }
             )
 
-            val pm = itemView.context.packageManager
-
-            val iconDrawable: Drawable? = try {
-                pm.getApplicationIcon(entry.clonePackage)
-            } catch (_: PackageManager.NameNotFoundException) {
-                try {
+            val iconKey = if (isInstalled) entry.clonePackage else entry.originalPackage
+            val iconDrawable: Drawable? = iconCache.get(iconKey) ?: run {
+                val pm = itemView.context.packageManager
+                val loaded = try {
+                    if (isInstalled) pm.getApplicationIcon(entry.clonePackage) else null
+                } catch (_: PackageManager.NameNotFoundException) {
+                    null
+                } ?: try {
                     pm.getApplicationIcon(entry.originalPackage)
                 } catch (_: PackageManager.NameNotFoundException) {
                     null
                 }
+                if (loaded != null) {
+                    iconCache.put(iconKey, loaded)
+                }
+                loaded
             }
 
             if (iconDrawable != null) {
@@ -201,7 +218,7 @@ class CloneAdapter(
                 iconView.setImageResource(R.drawable.ic_clones)
             }
 
-            val hasApk = entry.apkPath.isNotBlank() && File(entry.apkPath).exists()
+            val hasApk = item.hasApk
 
             if (isSelectionMode) {
                 checkBox.visibility = View.VISIBLE
@@ -213,6 +230,9 @@ class CloneAdapter(
                 cardView.strokeWidth = 0
             }
 
+            removeBtn.visibility = if (isSelectionMode) View.GONE else View.VISIBLE
+            removeBtn.setOnClickListener { onRemoveClick(entry) }
+
             if (isInstalled) {
                 launchBtn.visibility = if (isSelectionMode) View.GONE else View.VISIBLE
                 installBtn.visibility = View.GONE
@@ -222,15 +242,13 @@ class CloneAdapter(
                 uninstallBtn.setOnClickListener { onUninstallClick(entry) }
             } else {
                 launchBtn.visibility = View.GONE
+                uninstallBtn.visibility = View.GONE
                 if (hasApk) {
                     installBtn.visibility = if (isSelectionMode) View.GONE else View.VISIBLE
                     installBtn.setOnClickListener { onInstallClick(entry) }
                 } else {
                     installBtn.visibility = View.GONE
                 }
-                uninstallBtn.visibility = if (isSelectionMode) View.GONE else View.VISIBLE
-                uninstallBtn.text = itemView.context.getString(R.string.button_uninstall)
-                uninstallBtn.setOnClickListener { onUninstallClick(entry) }
             }
 
             itemView.setOnClickListener {

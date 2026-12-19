@@ -34,6 +34,13 @@ public final class Hooker {
 
     private static final String TAG = "CloneForgeRuntime";
 
+    /**
+     * Tracks an exception thrown by the real/backup method on the current thread so
+     * {@link #callback(Object[])} does not misclassify it as a hook-handler bug and
+     * invoke the original method a second time.
+     */
+    private static final ThreadLocal<Throwable> sLastBackupThrowable = new ThreadLocal<>();
+
     /** The original method LSPlant generated for this hook (call through reflection). */
     public Method backup;
 
@@ -57,13 +64,26 @@ public final class Hooker {
         if (h == null) {
             return invokeBackup(args);
         }
+        Throwable prevBackupErr = sLastBackupThrowable.get();
+        sLastBackupThrowable.remove();
         try {
             return h.onHook(this, args);
         } catch (InvocationTargetException ite) {
-            throw ite; // handler deliberately forwarded the original's own exception
+            Throwable cause = ite.getCause();
+            throw (cause != null) ? cause : ite;
         } catch (Throwable t) {
+            if (t == sLastBackupThrowable.get()) {
+                // Original method legitimately threw this exception; rethrow without double-invoking.
+                throw t;
+            }
             Log.w(TAG, "Hook handler failed; falling through to original method", t);
             return invokeBackup(args);
+        } finally {
+            if (prevBackupErr != null) {
+                sLastBackupThrowable.set(prevBackupErr);
+            } else {
+                sLastBackupThrowable.remove();
+            }
         }
     }
 
@@ -95,7 +115,9 @@ public final class Hooker {
             return b.invoke(receiver, real);
         } catch (InvocationTargetException ite) {
             Throwable cause = ite.getCause();
-            throw (cause != null) ? cause : ite;
+            Throwable real = (cause != null) ? cause : ite;
+            sLastBackupThrowable.set(real);
+            throw real;
         }
     }
 

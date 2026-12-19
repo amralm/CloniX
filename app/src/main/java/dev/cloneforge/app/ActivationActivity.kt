@@ -85,7 +85,12 @@ class ActivationActivity : AppCompatActivity() {
             runCatching {
                 performSafeHaptic(v)
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                val raw = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+                val clip = cm?.primaryClip
+                val raw = if (clip != null && clip.itemCount > 0) {
+                    clip.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+                } else {
+                    ""
+                }
                 val cleaned = raw.lineSequence()
                     .map { it.trim() }
                     .firstOrNull { it.isNotEmpty() }
@@ -127,6 +132,11 @@ class ActivationActivity : AppCompatActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        ClonerUpdater.resumePendingUpdateIfPermitted(this)
+    }
+
     private fun playIntroAnimation() {
         neonLogo.scaleX = 0.72f
         neonLogo.scaleY = 0.72f
@@ -158,6 +168,7 @@ class ActivationActivity : AppCompatActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             val res = LicenseManager.activate(applicationContext, key, rememberKey)
             withContext(Dispatchers.Main) {
+                if (isFinishing || isDestroyed) return@withContext
                 btnActivate.isEnabled = true
                 btnActivate.text = getString(R.string.act_button)
                 progress.visibility = View.GONE

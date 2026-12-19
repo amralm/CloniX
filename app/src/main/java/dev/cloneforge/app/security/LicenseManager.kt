@@ -650,27 +650,41 @@ object LicenseManager {
     }
 
     private fun postJson(urlStr: String, body: JSONObject): JSONObject? {
-        return try {
-            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 15_000
-                readTimeout = 20_000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "EPlusCloner/2.0.0")
+        val payloadStr = body.toString()
+        for (attempt in 0..1) {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 15_000
+                    readTimeout = 20_000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("User-Agent", "EPlusCloner/2.3.0")
+                }
+                OutputStreamWriter(conn.outputStream, StandardCharsets.UTF_8).use {
+                    it.write(payloadStr)
+                    it.flush()
+                }
+                val code = conn.responseCode
+                if (code in listOf(502, 503, 504) && attempt == 0) {
+                    runCatching { Thread.sleep(1_200L) }
+                    continue
+                }
+                val stream = (if (code in 200..299) conn.inputStream else conn.errorStream) ?: return null
+                val text = BufferedReader(InputStreamReader(stream, StandardCharsets.UTF_8)).use { it.readText() }.trim()
+                if (!text.startsWith("{")) return null
+                return JSONObject(text)
+            } catch (_: Throwable) {
+                if (attempt == 0) {
+                    runCatching { Thread.sleep(800L) }
+                }
+            } finally {
+                runCatching { conn?.disconnect() }
             }
-            OutputStreamWriter(conn.outputStream, StandardCharsets.UTF_8).use {
-                it.write(body.toString())
-                it.flush()
-            }
-            val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
-            val text = BufferedReader(InputStreamReader(stream, StandardCharsets.UTF_8)).use { it.readText() }.trim()
-            if (!text.startsWith("{")) return null
-            JSONObject(text)
-        } catch (_: Throwable) {
-            null
         }
+        return null
     }
 
     fun verifyExternalRsaSignature(data: String, sigB64: String): Boolean {

@@ -58,14 +58,18 @@ object IconPatcher {
             val matrix = if (hueDeg != 0f) hueRotationMatrix(hueDeg) else null
             val replaced = HashMap<String, ByteArray>()
 
-            for (entry in allEntries) {
-                val name = entry.name
-                if (name !in wanted) continue
-                if (!name.endsWith(".png") || name.endsWith(".9.png")) continue
-                val bytes = readEntryBytes(apkFile, entry)
-                    ?: continue
-                val shifted = recolorPng(bytes, matrix, badgeText) ?: continue
-                replaced[name] = shifted
+            java.util.zip.ZipFile(apkFile).use { zip ->
+                for (entry in allEntries) {
+                    val name = entry.name
+                    if (name !in wanted) continue
+                    if (!name.endsWith(".png") || name.endsWith(".9.png")) continue
+                    val ze = zip.getEntry(name) ?: continue
+                    val bytes = runCatching {
+                        zip.getInputStream(ze).use { it.readBytes() }
+                    }.getOrNull() ?: continue
+                    val shifted = recolorPng(bytes, matrix, badgeText) ?: continue
+                    replaced[name] = shifted
+                }
             }
             if (replaced.isEmpty()) return
 
@@ -73,16 +77,19 @@ object IconPatcher {
             // entry bytes are re-deflated by the zip mapper while all other
             // entries are streamed through untouched.
             val tmp = File(apkFile.parentFile, apkFile.name + ".icon_tmp_" + System.nanoTime())
-            ApkZipMapper.rebuild(
-                sourceApk = apkFile,
-                outputFile = tmp,
-                remove = { name -> name.startsWith("META-INF/") && isSignatureEntry(name) },
-                replaced = replaced,
-                appended = emptyList()
-            )
-            if (!ApkZipMapper.renameFile(tmp, apkFile)) {
-                tmp.delete()
-                Log.w(TAG, "Unable to swap hue-shifted APK into place: $apkFile")
+            try {
+                ApkZipMapper.rebuild(
+                    sourceApk = apkFile,
+                    outputFile = tmp,
+                    remove = { name -> name.startsWith("META-INF/") && isSignatureEntry(name) },
+                    replaced = replaced,
+                    appended = emptyList()
+                )
+                if (!ApkZipMapper.renameFile(tmp, apkFile)) {
+                    Log.w(TAG, "Unable to swap hue-shifted APK into place: $apkFile")
+                }
+            } finally {
+                if (tmp.exists()) tmp.delete()
             }
         }.onFailure { t ->
             Log.w(TAG, "Icon hue shift skipped: ${t.message}")
@@ -108,15 +115,6 @@ object IconPatcher {
             name.endsWith(".DSA") || name.endsWith(".EC")
     }
 
-    private fun readEntryBytes(apkFile: File, entry: RawZipEntry): ByteArray? {
-        return runCatching {
-            java.util.zip.ZipFile(apkFile).use { zip ->
-                val ze = zip.getEntry(entry.name) ?: return null
-                zip.getInputStream(ze).use { it.readBytes() }
-            }
-        }.getOrNull()
-    }
-
     /**
      * Decodes the PNG, applies the hue rotation in ARGB_8888 space, adds a badge if requested,
      * and re-encodes as PNG. Returns null when decoding fails.
@@ -124,58 +122,65 @@ object IconPatcher {
     private fun recolorPng(pngBytes: ByteArray, matrix: ColorMatrix?, badgeText: String?): ByteArray? {
         return runCatching {
             val source = BitmapFactory.decodeByteArray(pngBytes, 0, pngBytes.size) ?: return null
+            if (source.width <= 0 || source.height <= 0) {
+                source.recycle()
+                return null
+            }
             try {
                 val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
-                val canvas = Canvas(output)
-                val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-                if (matrix != null) {
-                    paint.colorFilter = ColorMatrixColorFilter(matrix)
+                try {
+                    val canvas = Canvas(output)
+                    val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+                    if (matrix != null) {
+                        paint.colorFilter = ColorMatrixColorFilter(matrix)
+                    }
+                    canvas.drawBitmap(source, 0f, 0f, paint)
+
+                    if (!badgeText.isNullOrBlank() && source.width >= 48) {
+                        val w = source.width.toFloat()
+                        val h = source.height.toFloat()
+                        val badgeH = h * 0.30f
+                        val pad = w * 0.03f
+
+                        val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = 0xF018181A.toInt()
+                            style = Paint.Style.FILL
+                        }
+                        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = 0xFF7C4DFF.toInt()
+                            style = Paint.Style.STROKE
+                            strokeWidth = maxOf(2f, w * 0.025f)
+                        }
+                        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = 0xFFFFFFFF.toInt()
+                            this.textSize = badgeH * 0.68f
+                            typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+                            textAlign = Paint.Align.CENTER
+                        }
+
+                        val textWidth = textPaint.measureText(badgeText)
+                        val badgeW = maxOf(w * 0.38f, textWidth + (pad * 3f))
+
+                        val badgeRect = android.graphics.RectF(
+                            w - badgeW - pad,
+                            h - badgeH - pad,
+                            w - pad,
+                            h - pad
+                        )
+                        val r = badgeH / 2f
+                        canvas.drawRoundRect(badgeRect, r, r, badgePaint)
+                        canvas.drawRoundRect(badgeRect, r, r, borderPaint)
+
+                        val textY = badgeRect.centerY() - ((textPaint.descent() + textPaint.ascent()) / 2f)
+                        canvas.drawText(badgeText, badgeRect.centerX(), textY, textPaint)
+                    }
+
+                    val encoded = java.io.ByteArrayOutputStream()
+                    output.compress(Bitmap.CompressFormat.PNG, 100, encoded)
+                    encoded.toByteArray()
+                } finally {
+                    output.recycle()
                 }
-                canvas.drawBitmap(source, 0f, 0f, paint)
-
-                if (!badgeText.isNullOrBlank() && source.width >= 48) {
-                    val w = source.width.toFloat()
-                    val h = source.height.toFloat()
-                    val badgeH = h * 0.30f
-                    val pad = w * 0.03f
-
-                    val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = 0xF018181A.toInt()
-                        style = Paint.Style.FILL
-                    }
-                    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = 0xFF7C4DFF.toInt()
-                        style = Paint.Style.STROKE
-                        strokeWidth = maxOf(2f, w * 0.025f)
-                    }
-                    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = 0xFFFFFFFF.toInt()
-                        this.textSize = badgeH * 0.68f
-                        typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
-                        textAlign = Paint.Align.CENTER
-                    }
-
-                    val textWidth = textPaint.measureText(badgeText)
-                    val badgeW = maxOf(w * 0.38f, textWidth + (pad * 3f))
-
-                    val badgeRect = android.graphics.RectF(
-                        w - badgeW - pad,
-                        h - badgeH - pad,
-                        w - pad,
-                        h - pad
-                    )
-                    val r = badgeH / 2f
-                    canvas.drawRoundRect(badgeRect, r, r, badgePaint)
-                    canvas.drawRoundRect(badgeRect, r, r, borderPaint)
-
-                    val textY = badgeRect.centerY() - ((textPaint.descent() + textPaint.ascent()) / 2f)
-                    canvas.drawText(badgeText, badgeRect.centerX(), textY, textPaint)
-                }
-
-                val encoded = java.io.ByteArrayOutputStream()
-                output.compress(Bitmap.CompressFormat.PNG, 100, encoded)
-                output.recycle()
-                encoded.toByteArray()
             } finally {
                 source.recycle()
             }

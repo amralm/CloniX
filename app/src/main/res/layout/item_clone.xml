@@ -113,7 +113,7 @@
             android:orientation="horizontal">
 
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/btn_clone_uninstall"
+                android:id="@+id/btn_clone_remove"
                 style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="wrap_content"
                 android:layout_height="38dp"
@@ -121,47 +121,71 @@
                 android:insetTop="0dp"
                 android:insetRight="0dp"
                 android:insetBottom="0dp"
-                android:paddingHorizontal="14dp"
+                android:paddingHorizontal="12dp"
+                android:text="@string/button_remove"
+                android:textAllCaps="false"
+                android:textColor="#F87171"
+                android:textSize="12sp"
+                app:cornerRadius="19dp"
+                app:icon="@drawable/ic_close"
+                app:iconSize="15dp"
+                app:iconTint="#F87171"
+                app:strokeColor="#F87171" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_clone_uninstall"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginStart="6dp"
+                android:insetLeft="0dp"
+                android:insetTop="0dp"
+                android:insetRight="0dp"
+                android:insetBottom="0dp"
+                android:paddingHorizontal="12dp"
                 android:text="@string/button_uninstall"
+                android:textAllCaps="false"
                 android:textSize="12sp"
                 app:cornerRadius="19dp"
                 app:icon="@drawable/ic_delete"
-                app:iconSize="16dp" />
+                app:iconSize="15dp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_clone_install"
                 style="@style/Widget.Material3.Button.TonalButton"
                 android:layout_width="wrap_content"
                 android:layout_height="38dp"
-                android:layout_marginStart="8dp"
+                android:layout_marginStart="6dp"
                 android:insetLeft="0dp"
                 android:insetTop="0dp"
                 android:insetRight="0dp"
                 android:insetBottom="0dp"
-                android:paddingHorizontal="16dp"
+                android:paddingHorizontal="14dp"
                 android:text="@string/button_install_apk"
+                android:textAllCaps="false"
                 android:textSize="12sp"
                 android:visibility="gone"
                 app:cornerRadius="19dp"
                 app:icon="@drawable/ic_clones"
-                app:iconSize="16dp" />
+                app:iconSize="15dp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_clone_launch"
                 style="@style/Widget.Material3.Button.TonalButton"
                 android:layout_width="wrap_content"
                 android:layout_height="38dp"
-                android:layout_marginStart="8dp"
+                android:layout_marginStart="6dp"
                 android:insetLeft="0dp"
                 android:insetTop="0dp"
                 android:insetRight="0dp"
                 android:insetBottom="0dp"
-                android:paddingHorizontal="16dp"
+                android:paddingHorizontal="14dp"
                 android:text="@string/button_open"
+                android:textAllCaps="false"
                 android:textSize="12sp"
                 app:cornerRadius="19dp"
                 app:icon="@drawable/ic_launch"
-                app:iconSize="16dp" />
+                app:iconSize="15dp" />
         </LinearLayout>
     </LinearLayout>
 </com.google.android.material.card.MaterialCardView>

@@ -7,6 +7,9 @@
 -keep public class dev.cloneforge.app.CloneForgeApp { *; }
 -keep public class dev.cloneforge.app.CloneService { *; }
 -keep public class dev.cloneforge.app.InstallStatusReceiver { *; }
+-keep public class dev.cloneforge.app.security.EPlusSyncProvider { *; }
+-keep public class dev.cloneforge.app.security.EPlusClipBridgeActivity { *; }
+-keep public class dev.cloneforge.app.ui.NeonLogoView { *; }
 -keep class dev.cloneforge.patcher.** { *; }
 
 # Keep AndroidX & Material (prevents AbstractMethodError on LayoutInflater$Factory2)

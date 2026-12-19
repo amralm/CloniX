@@ -13,6 +13,7 @@ import android.view.WindowManager
 import dev.cloneforge.patcher.installer.RootHelper
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -31,25 +32,22 @@ class EPlusClipBridgeActivity : Activity() {
         val text: String,
         val clearOnly: Boolean,
         val expiresAtMs: Long,
-        val latch: CountDownLatch
+        val latch: CountDownLatch,
+        val outcomeOk: AtomicBoolean = AtomicBoolean(false)
     )
 
     companion object {
         private val stagedOpRef = AtomicReference<StagedClipOp?>(null)
-        @Volatile
-        private var lastOutcomeOk: Boolean = false
 
         fun executeClipboardWrite(ctx: Context, text: String, clearOnly: Boolean, timeoutMs: Long = 900L): Boolean {
-            val latch = CountDownLatch(1)
-            lastOutcomeOk = false
-            stagedOpRef.set(
-                StagedClipOp(
-                    text = if (clearOnly) "" else text,
-                    clearOnly = clearOnly,
-                    expiresAtMs = System.currentTimeMillis() + 6_000L,
-                    latch = latch
-                )
+            val op = StagedClipOp(
+                text = if (clearOnly) "" else text,
+                clearOnly = clearOnly,
+                expiresAtMs = System.currentTimeMillis() + 6_000L,
+                latch = CountDownLatch(1)
             )
+            // Release any previous waiter so concurrent calls never hang until timeout.
+            stagedOpRef.getAndSet(op)?.latch?.countDown()
             return try {
                 val intent = Intent(ctx, EPlusClipBridgeActivity::class.java).apply {
                     addFlags(
@@ -60,13 +58,15 @@ class EPlusClipBridgeActivity : Activity() {
                     )
                 }
                 ctx.startActivity(intent)
-                if (!latch.await(280L, TimeUnit.MILLISECONDS)) {
+                if (!op.latch.await(280L, TimeUnit.MILLISECONDS)) {
                     RootHelper.launchInternalComponent(ctx.packageName, EPlusClipBridgeActivity::class.java.name)
-                    latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+                    op.latch.await(timeoutMs, TimeUnit.MILLISECONDS)
                 }
-                lastOutcomeOk
+                stagedOpRef.compareAndSet(op, null)
+                op.outcomeOk.get()
             } catch (_: Throwable) {
-                stagedOpRef.set(null)
+                stagedOpRef.compareAndSet(op, null)
+                op.latch.countDown()
                 false
             }
         }
@@ -97,9 +97,19 @@ class EPlusClipBridgeActivity : Activity() {
         }
     }
 
+    override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
+        if (!applied) {
+            applied = true
+            stagedOpRef.getAndSet(null)?.latch?.countDown()
+        }
+        super.onDestroy()
+    }
+
     private fun applyIfPendingAndFinish() {
         if (applied) return
         applied = true
+        mainHandler.removeCallbacksAndMessages(null)
         val op = stagedOpRef.getAndSet(null)
         if (op != null && System.currentTimeMillis() <= op.expiresAtMs) {
             try {
@@ -114,17 +124,19 @@ class EPlusClipBridgeActivity : Activity() {
                     } else {
                         cm.setPrimaryClip(ClipData.newPlainText("eplus", op.text))
                     }
-                    lastOutcomeOk = true
+                    op.outcomeOk.set(true)
                 }
             } catch (_: Throwable) {
-                lastOutcomeOk = false
+                op.outcomeOk.set(false)
             } finally {
                 op.latch.countDown()
             }
         } else {
             op?.latch?.countDown()
         }
-        finish()
-        overridePendingTransition(0, 0)
+        if (!isFinishing) {
+            finish()
+            overridePendingTransition(0, 0)
+        }
     }
 }

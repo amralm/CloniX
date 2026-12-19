@@ -1,6 +1,7 @@
 package dev.cloneforge.patcher.installer
 
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
@@ -49,44 +50,58 @@ class ClonePackageInstaller(private val context: Context) {
         }
 
         val sessionId = packageInstaller.createSession(params)
-        val session = packageInstaller.openSession(sessionId)
-
-        session.use { activeSession ->
-            val allApks = listOf(signedBaseApk) + signedSplitApks
-            for (apkFile in allApks) {
-                apkFile.inputStream().use { input ->
-                    activeSession.openWrite(apkFile.name, 0, apkFile.length()).use { output ->
-                        input.copyTo(output, bufferSize = 64 * 1024)
-                        activeSession.fsync(output)
+        var committed = false
+        try {
+            val session = packageInstaller.openSession(sessionId)
+            session.use { activeSession ->
+                val allApks = listOf(signedBaseApk) + signedSplitApks
+                for (apkFile in allApks) {
+                    apkFile.inputStream().use { input ->
+                        activeSession.openWrite(apkFile.name, 0, apkFile.length()).use { output ->
+                            input.copyTo(output, bufferSize = 64 * 1024)
+                            activeSession.fsync(output)
+                        }
                     }
                 }
+
+                // Android 14+ (targetSdk >= 34) forbids FLAG_MUTABLE PendingIntents with
+                // implicit intents. Use an explicit ComponentName targeting InstallStatusReceiver
+                // so the broadcast works on Android 9-16 and the receiver can stay exported=false.
+                val callbackIntent = Intent(CfConstants.INSTALL_COMMIT_ACTION).apply {
+                    component = ComponentName(
+                        context.packageName,
+                        "dev.cloneforge.app.InstallStatusReceiver"
+                    )
+                    putExtra(CfConstants.EXTRA_MUTATED_PACKAGE, mutatedPackageName)
+                    putExtra(CfConstants.EXTRA_SESSION_ID, sessionId)
+                    putExtra("dev.cloneforge.EXTRA_SESSION_ID", sessionId)
+                    if (appLabel.isNotBlank()) putExtra("dev.cloneforge.EXTRA_SESSION_LABEL", appLabel)
+                    if (origPackageName.isNotBlank()) putExtra("dev.cloneforge.EXTRA_TARGET_PACKAGE", origPackageName)
+                }
+
+                // The system attaches EXTRA_STATUS to this PendingIntent, so it
+                // must be mutable (official PackageInstaller receiver guidance).
+                val pendingFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+                } else {
+                    PendingIntent.FLAG_UPDATE_CURRENT
+                }
+
+                val pendingIntent = PendingIntent.getBroadcast(
+                    context,
+                    sessionId,
+                    callbackIntent,
+                    pendingFlags
+                )
+
+                activeSession.commit(pendingIntent.intentSender)
+                committed = true
             }
-
-            val callbackIntent = Intent(CfConstants.INSTALL_COMMIT_ACTION).apply {
-                setPackage(context.packageName)
-                putExtra(CfConstants.EXTRA_MUTATED_PACKAGE, mutatedPackageName)
-                putExtra(CfConstants.EXTRA_SESSION_ID, sessionId)
-                putExtra("dev.cloneforge.EXTRA_SESSION_ID", sessionId)
-                if (appLabel.isNotBlank()) putExtra("dev.cloneforge.EXTRA_SESSION_LABEL", appLabel)
-                if (origPackageName.isNotBlank()) putExtra("dev.cloneforge.EXTRA_TARGET_PACKAGE", origPackageName)
+        } catch (t: Throwable) {
+            if (!committed) {
+                runCatching { packageInstaller.abandonSession(sessionId) }
             }
-
-            // The system attachments EXTRA_STATUS to this PendingIntent, so it
-            // must be mutable (official PackageInstaller receiver guidance).
-            val pendingFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
-            } else {
-                PendingIntent.FLAG_UPDATE_CURRENT
-            }
-
-            val pendingIntent = PendingIntent.getBroadcast(
-                context,
-                sessionId,
-                callbackIntent,
-                pendingFlags
-            )
-
-            activeSession.commit(pendingIntent.intentSender)
+            throw t
         }
 
         return InstallCommit(sessionId, mutatedPackageName)

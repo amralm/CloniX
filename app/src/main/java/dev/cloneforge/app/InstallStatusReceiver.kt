@@ -46,12 +46,20 @@ class InstallStatusReceiver : BroadcastReceiver() {
                 val confirm = IntentCompat.getParcelableExtra(
                     intent, Intent.EXTRA_INTENT, Intent::class.java
                 )?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                if (confirm != null) {
+                val confirmPendingIntent = if (confirm != null) {
                     try {
                         pkgContext.startActivity(confirm)
                     } catch (t: Throwable) {
-                        Log.w(TAG, "cannot open install confirm dialog", t)
+                        Log.w(TAG, "cannot open install confirm dialog directly (BAL)", t)
                     }
+                    PendingIntent.getActivity(
+                        pkgContext,
+                        notifId,
+                        confirm,
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                    )
+                } else {
+                    openApp(pkgContext)
                 }
                 CloneBus.post(
                     CloneBus.CloneProgressEvent(
@@ -76,6 +84,8 @@ class InstallStatusReceiver : BroadcastReceiver() {
                             pkgContext.getString(R.string.notif_confirm_title, appLabel)
                         )
                         .setContentText(pkgContext.getString(R.string.notif_confirm_text))
+                        .setPriority(NotificationCompat.PRIORITY_HIGH)
+                        .setContentIntent(confirmPendingIntent)
                         .setAutoCancel(true)
                         .build()
                 )
@@ -160,7 +170,9 @@ class InstallStatusReceiver : BroadcastReceiver() {
         PendingIntent.getActivity(
             context,
             2,
-            Intent(context, MainActivity::class.java),
+            Intent(context, MainActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            ),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 

@@ -38,8 +38,8 @@ public final class SignatureSpoofHook {
     private final Signature mFakeSignature;
 
     public SignatureSpoofHook(String originalPkg, String clonePkg, Signature fakeSignature) {
-        this.mOriginalPkg = originalPkg;
-        this.mClonePkg = clonePkg;
+        this.mOriginalPkg = originalPkg != null ? originalPkg : "";
+        this.mClonePkg = clonePkg != null ? clonePkg : "";
         this.mFakeSignature = fakeSignature;
     }
 
@@ -372,21 +372,20 @@ public final class SignatureSpoofHook {
         if (originalInfo == null) {
             return null;
         }
-        try {
-            Class<?> cls = originalInfo.getClass();
-            Field initiating = cls.getDeclaredField("mInitiatingPackageName");
-            Field installing = cls.getDeclaredField("mInstallingPackageName");
-            Field originating = cls.getDeclaredField("mOriginatingPackageName");
-            initiating.setAccessible(true);
-            installing.setAccessible(true);
-            originating.setAccessible(true);
-            initiating.set(originalInfo, "com.android.vending");
-            installing.set(originalInfo, "com.android.vending");
-            originating.set(originalInfo, "com.android.vending");
-        } catch (Throwable t) {
-            Log.w(TAG, "InstallSourceInfo spoof degraded: " + t.getMessage());
-        }
+        Class<?> cls = originalInfo.getClass();
+        setStringFieldQuietly(cls, originalInfo, "mInitiatingPackageName", "com.android.vending");
+        setStringFieldQuietly(cls, originalInfo, "mInstallingPackageName", "com.android.vending");
+        setStringFieldQuietly(cls, originalInfo, "mOriginatingPackageName", "com.android.vending");
         return originalInfo;
+    }
+
+    private static void setStringFieldQuietly(Class<?> cls, Object target, String fieldName, String value) {
+        try {
+            Field f = cls.getDeclaredField(fieldName);
+            f.setAccessible(true);
+            f.set(target, value);
+        } catch (Throwable ignored) {
+        }
     }
 
     private boolean isHiddenPackage(String pkg) {
@@ -420,7 +419,10 @@ public final class SignatureSpoofHook {
             if (item instanceof PackageInfo) {
                 PackageInfo pi = (PackageInfo) item;
                 if (isHiddenPackage(pi.packageName) || mOriginalPkg.equals(pi.packageName)) {
-                    it.remove();
+                    try {
+                        it.remove();
+                    } catch (UnsupportedOperationException ignored) {
+                    }
                 } else if (mClonePkg.equals(pi.packageName)) {
                     pi.packageName = mOriginalPkg;
                     if (pi.applicationInfo != null) {
@@ -433,7 +435,10 @@ public final class SignatureSpoofHook {
             } else if (item instanceof android.content.pm.ApplicationInfo) {
                 android.content.pm.ApplicationInfo ai = (android.content.pm.ApplicationInfo) item;
                 if (isHiddenPackage(ai.packageName) || mOriginalPkg.equals(ai.packageName)) {
-                    it.remove();
+                    try {
+                        it.remove();
+                    } catch (UnsupportedOperationException ignored) {
+                    }
                 } else if (mClonePkg.equals(ai.packageName)) {
                     ai.packageName = mOriginalPkg;
                     if (mClonePkg.equals(ai.processName)) {
@@ -474,7 +479,10 @@ public final class SignatureSpoofHook {
                         android.content.pm.ResolveInfo ri = (android.content.pm.ResolveInfo) item;
                         String pkg = resolvePackageName(ri);
                         if (isHiddenPackage(pkg) || mOriginalPkg.equals(pkg)) {
-                            it.remove();
+                            try {
+                                it.remove();
+                            } catch (UnsupportedOperationException ignored) {
+                            }
                         } else {
                             patchResolveInfo(ri);
                         }

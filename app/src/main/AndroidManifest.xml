@@ -49,11 +49,7 @@
 
         <receiver
             android:name="dev.cloneforge.app.InstallStatusReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="dev.cloneforge.ACTION_INSTALL_COMMIT" />
-            </intent-filter>
-        </receiver>
+            android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

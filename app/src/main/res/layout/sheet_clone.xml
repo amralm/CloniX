@@ -22,7 +22,7 @@
             android:layout_gravity="center_horizontal"
             android:layout_marginBottom="16dp"
             android:alpha="0.4"
-            android:background="@drawable/ic_launcher_foreground" />
+            android:background="?attr/colorOutline" />
 
         <TextView
             android:id="@+id/tv_sheet_app"
@@ -288,6 +288,7 @@
                     android:layout_height="wrap_content"
                     android:gravity="center"
                     android:inputType="number"
+                    android:maxLength="3"
                     android:maxLines="1"
                     android:text="1"
                     android:textSize="18sp" />

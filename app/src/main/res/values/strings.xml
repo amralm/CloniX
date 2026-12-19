@@ -39,6 +39,7 @@
     <string name="btn_go_to_apps">Browse Apps</string>
     <string name="button_open">Launch</string>
     <string name="button_uninstall">Uninstall</string>
+    <string name="button_remove">Remove</string>
     <string name="uninstall_title">Uninstall clone</string>
     <string name="uninstall_message_arg">Remove %1$s from this device?</string>
     <string name="uninstall">Uninstall</string>
@@ -76,14 +77,14 @@
 
     <string name="pref_category_about">About E-Plus Cloner</string>
     <string name="about_version">E-Plus Cloner v2.3.0 · E-Plus Bot</string>
-    <string name="about_desc">Developed by Omar (OmarOGM) &amp; Amr (amralm405) — E-Plus Bot Team. Isolated Android app cloning engine for E-Plus Bot clients (Android 9–16).</string>
+    <string name="about_desc">Developed by Omar (OmarOGM), Amr (amralm405) &amp; Abdalrhman (AboudiKhyri) — E-Plus Bot Team. Isolated Android app cloning engine for E-Plus Bot clients (Android 9–16).</string>
 
     <!-- Activation Gate -->
     <string name="act_title">E-Plus Cloner</string>
     <string name="act_subtitle">بوابة تفعيل عملاء E-Plus Bot</string>
     <string name="act_key_hint">أدخل مفتاح التفعيل</string>
     <string name="act_button">تفعيل الدخول</string>
-    <string name="act_developers">Developed by Omar (OmarOGM) &amp; Amr (amralm405) · E-Plus Bot Team</string>
+    <string name="act_developers">Developed by Omar (OmarOGM), Amr (amralm405) &amp; Abdalrhman (AboudiKhyri) · E-Plus Bot Team</string>
 
     <!-- Permissions and dialogs -->
     <string name="install_permission_rationale">فعّل صلاحية تثبيت التطبيقات لـ E-Plus Cloner ليبدأ الاستنساخ والتثبيت تلقائياً.</string>

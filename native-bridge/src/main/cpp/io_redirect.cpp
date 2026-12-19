@@ -539,14 +539,17 @@ static std::string redirect_Path(const char* pathname, void* caller_addr) {
     std::string path(pathname);
 
     // 1. Third-party JNI library opening base.apk directly to verify V2/V3 signature:
+    // IMPORTANT: Never redirect split APKs (split_config.*.apk); only base.apk!
     if (!g_clean_origin_apk_path.empty() && !is_TrustedSystemCaller(caller_addr)) {
-        if ((path.find("/data/app/") == 0 || path.find("/data/user/") == 0) &&
-            path.find(".apk") != std::string::npos) {
-            if (path.find(g_clone_pkg) != std::string::npos ||
-                (!g_orig_pkg.empty() && path.find(g_orig_pkg) != std::string::npos) ||
-                (!g_installed_base_apk_path.empty() && path == g_installed_base_apk_path)) {
-                return g_clean_origin_apk_path;
-            }
+        const bool isExactBase = !g_installed_base_apk_path.empty() && path == g_installed_base_apk_path;
+        const bool isNamedBaseApk = path.size() >= 9 &&
+            path.compare(path.size() - 9, 9, "/base.apk") == 0;
+        if (isExactBase ||
+            ((path.find("/data/app/") == 0 || path.find("/data/user/") == 0) &&
+             isNamedBaseApk &&
+             (path.find(g_clone_pkg) != std::string::npos ||
+              (!g_orig_pkg.empty() && path.find(g_orig_pkg) != std::string::npos)))) {
+            return g_clean_origin_apk_path;
         }
     }
 
@@ -647,7 +650,19 @@ static int hooked_openat(int dirfd, const char* pathname, int flags, mode_t mode
         std::string redirected = redirect_Path(pathname, caller);
         return orig_openat(dirfd, redirected.c_str(), flags, mode);
     }
-    return orig_openat(dirfd, pathname, flags, mode);
+    if (orig_openat != nullptr) {
+        return orig_openat(dirfd, pathname, flags, mode);
+    }
+    errno = EFAULT;
+    return -1;
+}
+
+static int hooked_openat_2(int dirfd, const char* pathname, int flags) {
+    return hooked_openat(dirfd, pathname, flags, 0);
+}
+
+static int hooked_open_2(const char* pathname, int flags) {
+    return hooked_openat(AT_FDCWD, pathname, flags, 0);
 }
 
 static int hooked_open(const char* pathname, int flags, ...) {
@@ -954,7 +969,11 @@ static int hooked_statfs(const char* path, struct statfs* buf) {
         if (orig_statfs != nullptr) {
             return orig_statfs(redirected.c_str(), buf);
         }
-        return hooked_statfs64(redirected.c_str(), reinterpret_cast<struct statfs64*>(buf));
+        if (sizeof(struct statfs) == sizeof(struct statfs64)) {
+            return hooked_statfs64(redirected.c_str(), reinterpret_cast<struct statfs64*>(buf));
+        }
+        errno = ENOSYS;
+        return -1;
     }
     return orig_statfs ? orig_statfs(path, buf) : -1;
 }
@@ -977,7 +996,11 @@ static int hooked_statvfs(const char* path, struct statvfs* buf) {
         if (orig_statvfs != nullptr) {
             return orig_statvfs(redirected.c_str(), buf);
         }
-        return hooked_statvfs64(redirected.c_str(), reinterpret_cast<struct statvfs64*>(buf));
+        if (sizeof(struct statvfs) == sizeof(struct statvfs64)) {
+            return hooked_statvfs64(redirected.c_str(), reinterpret_cast<struct statvfs64*>(buf));
+        }
+        errno = ENOSYS;
+        return -1;
     }
     return orig_statvfs ? orig_statvfs(path, buf) : -1;
 }
@@ -1043,20 +1066,28 @@ static int hooked_system_property_get(const char* name, char* value) {
     if (orig_system_property_get != nullptr) {
         return orig_system_property_get(name, value);
     }
-    return __system_property_get(name, value);
+    // Never recurse into hooked __system_property_get when trampoline is null.
+    value[0] = '\0';
+    return 0;
 }
 
 static const unsigned char* hooked_glGetString_impl(unsigned int name, gl_get_string_func_t orig_fn) {
     if (g_identity_props_ready.load(std::memory_order_acquire)) {
+        thread_local std::string tl_vendor;
+        thread_local std::string tl_renderer;
+        thread_local std::string tl_version;
         std::lock_guard<std::mutex> lock(g_identity_mutex);
         if (name == 0x1F00 && !g_gl_vendor.empty()) {
-            return reinterpret_cast<const unsigned char*>(g_gl_vendor.c_str());
+            tl_vendor = g_gl_vendor;
+            return reinterpret_cast<const unsigned char*>(tl_vendor.c_str());
         }
         if (name == 0x1F01 && !g_gl_renderer.empty()) {
-            return reinterpret_cast<const unsigned char*>(g_gl_renderer.c_str());
+            tl_renderer = g_gl_renderer;
+            return reinterpret_cast<const unsigned char*>(tl_renderer.c_str());
         }
         if (name == 0x1F02 && !g_gl_version.empty()) {
-            return reinterpret_cast<const unsigned char*>(g_gl_version.c_str());
+            tl_version = g_gl_version;
+            return reinterpret_cast<const unsigned char*>(tl_version.c_str());
         }
     }
     return orig_fn ? orig_fn(name) : nullptr;
@@ -1106,9 +1137,9 @@ static bool install_Hooks_Internal() {
         LOGI("openat hooked successfully");
     }
 
-    // Fortified open & openat (__open_2, __openat_2)
-    shadowhook_hook_sym_name("libc.so", "__open_2", (void*)hooked_open, nullptr);
-    shadowhook_hook_sym_name("libc.so", "__openat_2", (void*)hooked_openat, nullptr);
+    // Fortified open & openat (__open_2, __openat_2) — fixed-arity wrappers
+    shadowhook_hook_sym_name("libc.so", "__open_2", (void*)hooked_open_2, nullptr);
+    shadowhook_hook_sym_name("libc.so", "__openat_2", (void*)hooked_openat_2, nullptr);
 
     // 2. open (__open_2, open, open64)
     shadowhook_hook_sym_name("libc.so", "open", (void*)hooked_open, (void**)&orig_open);
@@ -1184,10 +1215,10 @@ Java_dev_cloneforge_runtime_CloneRuntimeEngine_nativeInitHooks(
         jstring jCleanOriginApkPath,
         jstring jInstalledBaseApkPath) {
 
-    const char* cOrig = env->GetStringUTFChars(jOrigPkg, nullptr);
-    const char* cClone = env->GetStringUTFChars(jClonePkg, nullptr);
-    const char* cOriginApk = env->GetStringUTFChars(jCleanOriginApkPath, nullptr);
-    const char* cInstalledApk = env->GetStringUTFChars(jInstalledBaseApkPath, nullptr);
+    const char* cOrig = (jOrigPkg != nullptr) ? env->GetStringUTFChars(jOrigPkg, nullptr) : nullptr;
+    const char* cClone = (jClonePkg != nullptr) ? env->GetStringUTFChars(jClonePkg, nullptr) : nullptr;
+    const char* cOriginApk = (jCleanOriginApkPath != nullptr) ? env->GetStringUTFChars(jCleanOriginApkPath, nullptr) : nullptr;
+    const char* cInstalledApk = (jInstalledBaseApkPath != nullptr) ? env->GetStringUTFChars(jInstalledBaseApkPath, nullptr) : nullptr;
 
     std::lock_guard<std::mutex> lock(g_init_mutex);
 
