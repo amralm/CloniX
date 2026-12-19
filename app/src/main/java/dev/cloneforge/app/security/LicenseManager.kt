@@ -661,7 +661,7 @@ object LicenseManager {
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=utf-8")
                     setRequestProperty("Accept", "application/json")
-                    setRequestProperty("User-Agent", "EPlusCloner/2.3.0")
+                    setRequestProperty("User-Agent", "EPlusCloner/2.3.1")
                 }
                 OutputStreamWriter(conn.outputStream, StandardCharsets.UTF_8).use {
                     it.write(payloadStr)

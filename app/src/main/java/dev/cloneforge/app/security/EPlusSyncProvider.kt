@@ -60,7 +60,7 @@ class EPlusSyncProvider : ContentProvider() {
         val hasRoot = RootHelper.isRootAvailable()
         val hasShizuku = runCatching { ShizukuInstaller.isShizukuPermissionGranted() }.getOrDefault(false)
         val selfPi = runCatching { pm.getPackageInfo(ctx.packageName, 0) }.getOrNull()
-        val clonerVer = selfPi?.versionName.orEmpty().ifEmpty { "2.3.0" }
+        val clonerVer = selfPi?.versionName.orEmpty().ifEmpty { "2.3.1" }
         val clonerCode = if (selfPi != null) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) selfPi.longVersionCode
             else @Suppress("DEPRECATION") selfPi.versionCode.toLong()

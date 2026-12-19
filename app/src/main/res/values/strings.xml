@@ -76,7 +76,7 @@
     <string name="toast_cache_cleared">Cleared %1$s of temporary staging files</string>
 
     <string name="pref_category_about">About E-Plus Cloner</string>
-    <string name="about_version">E-Plus Cloner v2.3.0 · E-Plus Bot</string>
+    <string name="about_version">E-Plus Cloner v2.3.1 · E-Plus Bot</string>
     <string name="about_desc">Developed by Omar (OmarOGM), Amr (amralm405) &amp; Abdalrhman (AboudiKhyri) — E-Plus Bot Team. Isolated Android app cloning engine for E-Plus Bot clients (Android 9–16).</string>
 
     <!-- Activation Gate -->

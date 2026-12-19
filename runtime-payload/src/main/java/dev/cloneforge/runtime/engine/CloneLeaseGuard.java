@@ -412,7 +412,7 @@ public final class CloneLeaseGuard {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Accept", "application/json");
-            conn.setRequestProperty("User-Agent", "EPlusClonerRuntime/2.3.0");
+            conn.setRequestProperty("User-Agent", "EPlusClonerRuntime/2.3.1");
             try (OutputStreamWriter w = new OutputStreamWriter(conn.getOutputStream(), StandardCharsets.UTF_8)) {
                 w.write(body.toString());
                 w.flush();

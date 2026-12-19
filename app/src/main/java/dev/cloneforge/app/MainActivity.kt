@@ -869,11 +869,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun populateAboutCardUi() {
         val pi = runCatching { packageManager.getPackageInfo(packageName, 0) }.getOrNull()
-        val verName = pi?.versionName.orEmpty().ifBlank { "2.3.0" }
+        val verName = pi?.versionName.orEmpty().ifBlank { "2.3.1" }
         val verCode = if (pi != null) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pi.longVersionCode
             else @Suppress("DEPRECATION") pi.versionCode.toLong()
-        } else 5L
+        } else 6L
         val devId = LicenseManager.getDeviceId(this)
         val abi = Build.SUPPORTED_ABIS?.firstOrNull().orEmpty().ifBlank { "arm64-v8a" }
 

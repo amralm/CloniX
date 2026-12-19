@@ -234,7 +234,7 @@ object ClonerUpdater {
     private fun currentVersionName(activity: Activity): String {
         return runCatching {
             activity.packageManager.getPackageInfo(activity.packageName, 0).versionName.orEmpty()
-        }.getOrDefault("").ifBlank { "2.3.0" }
+        }.getOrDefault("").ifBlank { "2.3.1" }
     }
 
     private fun currentVersionCode(activity: Activity): Long {
@@ -276,7 +276,7 @@ object ClonerUpdater {
                     connectTimeout = 15_000
                     readTimeout = 60_000
                     instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "EPlusCloner/2.3.0")
+                    setRequestProperty("User-Agent", "EPlusCloner/2.3.1")
                 }
                 if (conn.responseCode !in 200..299) {
                     throw IllegalStateException("HTTP ${conn.responseCode}")
