@@ -46,10 +46,10 @@ jobs:
           git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/LSPosed/LSPlant.git /tmp/lsplant-src
           cd /tmp/lsplant-src
           chmod +x gradlew
-          ./gradlew :lsplant:publishLsplantPublicationToMavenLocal --no-daemon --stacktrace
-          LSPLANT_VER=$(ls -1 ~/.m2/repository/org/lsposed/lsplant/lsplant/ | grep -v maven-metadata | sort -V | tail -n 1)
+          ./gradlew :lsplant:publishLsplantStandalonePublicationToMavenLocal --no-daemon --stacktrace
+          LSPLANT_VER=$(ls -1 ~/.m2/repository/org/lsposed/lsplant/lsplant-standalone/ | grep -v maven-metadata | sort -V | tail -n 1)
           echo "LSPLANT_LOCAL_VER=$LSPLANT_VER" >> "$GITHUB_ENV"
-          echo "Built upstream LSPlant master version: $LSPLANT_VER"
+          echo "Built upstream LSPlant standalone master version: $LSPLANT_VER"
 
       - name: Build runtime payload + native bridge
         run: gradle :runtime-payload:assembleRelease :native-bridge:assembleRelease --stacktrace

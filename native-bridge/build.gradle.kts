@@ -10,8 +10,8 @@ android {
         minSdk = 28
         externalNativeBuild {
             cmake {
-                // LSPlant's prefab package ships a shared-STL library
-                arguments += "-DANDROID_STL=c++_shared"
+                // Static STL + lsplant-standalone avoids libc++_shared.so ABI collisions with target APKs like Bing
+                arguments += "-DANDROID_STL=c++_static"
             }
         }
         ndk {
@@ -41,7 +41,7 @@ dependencies {
     implementation(libs.shadowhook)
     val localLsplantVer = System.getenv("LSPLANT_LOCAL_VER")?.takeIf { it.isNotBlank() }
     if (localLsplantVer != null) {
-        implementation("org.lsposed.lsplant:lsplant:$localLsplantVer")
+        implementation("org.lsposed.lsplant:lsplant-standalone:$localLsplantVer")
     } else {
         implementation(libs.lsplant)
     }
