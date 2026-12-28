@@ -146,6 +146,7 @@ object ShizukuInstaller {
      * Uninstalls [packageName] silently via Shizuku.
      */
     fun uninstallPackage(packageName: String): Boolean {
+        if (!packageName.matches(Regex("^[a-zA-Z0-9._]+$"))) return false
         if (!isShizukuPermissionGranted()) {
             Log.e(TAG, "Cannot uninstall via Shizuku: permission not granted or service offline")
             return false

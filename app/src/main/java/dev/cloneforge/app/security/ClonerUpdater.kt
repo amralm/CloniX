@@ -251,8 +251,8 @@ object ClonerUpdater {
         urlStr: String,
         expectedSha256: String
     ) {
-        if (expectedSha256.isBlank()) {
-            Toast.makeText(activity, "فشل التحقق من توقيع ملف التحديث", Toast.LENGTH_LONG).show()
+        if (expectedSha256.isBlank() || !urlStr.startsWith("https://", ignoreCase = true)) {
+            Toast.makeText(activity, "فشل التحقق من رابط أو توقيع ملف التحديث", Toast.LENGTH_LONG).show()
             return
         }
         if (!isDownloading.compareAndSet(false, true)) {
@@ -263,6 +263,7 @@ object ClonerUpdater {
         val actRef = WeakReference(activity)
         val appCtx = activity.applicationContext
         val safeVersion = version.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val maxApkBytes = 150L * 1024L * 1024L
 
         ioExecutor.execute {
             var conn: HttpURLConnection? = null
@@ -281,12 +282,20 @@ object ClonerUpdater {
                 if (conn.responseCode !in 200..299) {
                     throw IllegalStateException("HTTP ${conn.responseCode}")
                 }
+                if (!conn.url.protocol.equals("https", ignoreCase = true)) {
+                    throw SecurityException("Non-HTTPS redirect blocked")
+                }
                 val digest = MessageDigest.getInstance("SHA-256")
+                var totalBytes = 0L
                 BufferedInputStream(conn.inputStream).use { input ->
                     FileOutputStream(tmpApk).use { output ->
                         val buf = ByteArray(16_384)
                         var n: Int
                         while (input.read(buf).also { n = it } != -1) {
+                            totalBytes += n
+                            if (totalBytes > maxApkBytes) {
+                                throw IllegalStateException("APK exceeds 150 MB safety limit")
+                            }
                             output.write(buf, 0, n)
                             digest.update(buf, 0, n)
                         }

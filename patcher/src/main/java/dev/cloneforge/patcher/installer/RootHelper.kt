@@ -62,6 +62,8 @@ object RootHelper {
         return detected
     }
 
+    private fun shellQuote(arg: String): String = "'" + arg.replace("'", "'\\''") + "'"
+
     /**
      * Installs [baseApk] and optional [splitApks] silently via su.
      * Uses /data/local/tmp so system_server can parse the APKs without EACCES.
@@ -70,8 +72,8 @@ object RootHelper {
         val tmpDir = "/data/local/tmp/clonix_inst_${System.currentTimeMillis()}"
         val suCmd = getSuCommand() ?: "su"
         return try {
-            // 1. Create temp directory in /data/local/tmp and make it accessible to system_server
-            val (mkExit, mkOut) = execSu(suCmd, "mkdir -p '$tmpDir' && chmod 777 '$tmpDir'")
+            // 1. Create temp directory in /data/local/tmp and make it readable/traversable by system_server (0755, never 0777)
+            val (mkExit, mkOut) = execSu(suCmd, "mkdir -p '$tmpDir' && chmod 755 '$tmpDir'")
             if (mkExit != 0) {
                 Log.e(TAG, "Failed to create staging dir $tmpDir (exit=$mkExit): $mkOut")
                 return false
@@ -81,7 +83,7 @@ object RootHelper {
             val targetBase = "$tmpDir/base.apk"
             val (cpBaseExit, cpBaseOut) = execSu(
                 suCmd,
-                "cp '${baseApk.absolutePath}' '$targetBase' && chmod 644 '$targetBase'",
+                "cp ${shellQuote(baseApk.absolutePath)} '$targetBase' && chmod 644 '$targetBase'",
                 INSTALL_CMD_TIMEOUT_SEC
             )
             if (cpBaseExit != 0) {
@@ -95,7 +97,7 @@ object RootHelper {
                 val targetSplit = "$tmpDir/split_$idx.apk"
                 val (cpSplitExit, cpSplitOut) = execSu(
                     suCmd,
-                    "cp '${split.absolutePath}' '$targetSplit' && chmod 644 '$targetSplit'",
+                    "cp ${shellQuote(split.absolutePath)} '$targetSplit' && chmod 644 '$targetSplit'",
                     INSTALL_CMD_TIMEOUT_SEC
                 )
                 if (cpSplitExit != 0) {

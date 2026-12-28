@@ -234,7 +234,12 @@ class EPlusSyncProvider : ContentProvider() {
                         CloneBus.pendingAdbStageDirs.remove(dirPath)
                         runCatching {
                             val f = File(dirPath)
-                            if (f.canonicalPath.contains("/adb_stage/")) f.deleteRecursively()
+                            val canon = f.canonicalPath
+                            val allowedRoots = listOfNotNull(
+                                ctx.externalCacheDir?.let { File(it, "adb_stage").canonicalPath + File.separator },
+                                File(ctx.cacheDir, "adb_stage").canonicalPath + File.separator
+                            )
+                            if (allowedRoots.any { canon.startsWith(it) }) f.deleteRecursively()
                         }
                     }
                     JSONObject().put("ok", true)
