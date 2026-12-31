@@ -3,133 +3,133 @@
 
     <!-- Main screen -->
     <string name="app_title">E-Plus Cloner</string>
-    <string name="app_subtitle">E-Plus Bot Premium · Isolated Android Cloning Engine</string>
-    <string name="hint_search">Search installed apps</string>
-    <string name="title_installed_apps">Installed apps</string>
-    <string name="switch_include_system">System</string>
-    <string name="empty_app_list">No matching apps found.</string>
-    <string name="loading_apps">Loading apps…</string>
+    <string name="app_subtitle">مساحة معزولة · E-Plus Bot</string>
+    <string name="hint_search">ابحث عن تطبيق مثبت (Bing، Edge...)</string>
+    <string name="title_installed_apps">التطبيقات المثبتة</string>
+    <string name="switch_include_system">تطبيقات النظام</string>
+    <string name="empty_app_list">لا توجد تطبيقات مطابقة للبحث.</string>
+    <string name="loading_apps">جاري تحميل التطبيقات…</string>
 
     <!-- Navigation -->
-    <string name="nav_apps">Apps</string>
-    <string name="nav_clones">Clones</string>
-    <string name="nav_settings">Settings</string>
+    <string name="nav_apps">نسخ جديد</string>
+    <string name="nav_clones">نسخي</string>
+    <string name="nav_settings">الإعدادات</string>
 
     <!-- Clone bottom sheet -->
-    <string name="sheet_title_arg">Clone: %1$s</string>
-    <string name="sheet_hint_pattern">Choose clone name, icon appearance, and instance number options</string>
-    <string name="hint_label_prefix">Label prefix</string>
-    <string name="label_clone_count">Number of clones</string>
-    <string name="label_number_in_name">Add number to App Name</string>
-    <string name="label_number_in_name_hint">App name will be “Label #1”, “Label #2”</string>
-    <string name="label_number_in_icon">Add number to Icon Badge</string>
-    <string name="label_number_in_icon_hint">Draw #1, #2 badge pill on home screen icon</string>
-    <string name="label_hue_shift">Hue-shift icon colors</string>
-    <string name="label_hue_shift_hint">Tint each clone icon with a distinct color</string>
-    <string name="label_root_install">Silent Root Install</string>
-    <string name="label_root_install_hint">Install silently via su without confirmation popups</string>
-    <string name="button_start_clones">Start Cloning</string>
-    <string name="button_install_apk">Install APK</string>
+    <string name="sheet_title_arg">تخصيص استنساخ: %1$s</string>
+    <string name="sheet_hint_pattern">اختر الاسم وعدد النسخ وربط الحساب ومظهر الأيقونة</string>
+    <string name="hint_label_prefix">اسم / بادئة النسخة</string>
+    <string name="label_clone_count">عدد النسخ المطلوب إنشاؤها</string>
+    <string name="label_number_in_name">ترقيم اسم التطبيق</string>
+    <string name="label_number_in_name_hint">يظهر الاسم بصيغة "Bing #1"، "Bing #2"</string>
+    <string name="label_number_in_icon">شارة رقمية على الأيقونة</string>
+    <string name="label_number_in_icon_hint">إضافة شارة #1، #2 على أيقونة الشاشة الرئيسية</string>
+    <string name="label_hue_shift">تلوين الأيقونة تلقائياً (Hue)</string>
+    <string name="label_hue_shift_hint">تمييز كل نسخة بلون مختلف لسهولة التعرف</string>
+    <string name="label_root_install">التثبيت الصامت عبر Root (su)</string>
+    <string name="label_root_install_hint">تثبيت مباشر في الخلفية بدون نوافذ تأكيد</string>
+    <string name="button_start_clones">بدء الاستنساخ الآن</string>
+    <string name="button_install_apk">تثبيت</string>
 
     <!-- Clones Tab -->
-    <string name="title_your_clones">Your clones</string>
-    <string name="no_clones_yet">No clones yet — pick an app to forge the first one.</string>
-    <string name="clones_empty_title">No Clones Created Yet</string>
-    <string name="clones_empty_subtitle">Pick any installed app from the Apps tab to forge an independent clone with its own icon and storage.</string>
-    <string name="btn_go_to_apps">Browse Apps</string>
-    <string name="button_open">Launch</string>
-    <string name="button_uninstall">Uninstall</string>
-    <string name="button_remove">Remove</string>
-    <string name="uninstall_title">Uninstall clone</string>
-    <string name="uninstall_message_arg">Remove %1$s from this device?</string>
-    <string name="uninstall">Uninstall</string>
+    <string name="title_your_clones">نسخي المعزولة</string>
+    <string name="no_clones_yet">لا توجد نسخ حالياً — اختر تطبيقاً لإنشاء نسختك الأولى.</string>
+    <string name="clones_empty_title">لا توجد نسخ معزولة حالياً</string>
+    <string name="clones_empty_subtitle">اختر أي تطبيق من تبويب «نسخ جديد» لإنشاء نسخة مستقلة بهوية وحساب منفصل.</string>
+    <string name="btn_go_to_apps">استنسخ نسختك الأولى</string>
+    <string name="button_open">تشغيل</string>
+    <string name="button_uninstall">إزالة</string>
+    <string name="button_remove">حذف</string>
+    <string name="uninstall_title">إلغاء تثبيت النسخة</string>
+    <string name="uninstall_message_arg">هل تريد إزالة %1$s من هذا الجهاز؟</string>
+    <string name="uninstall">إزالة</string>
 
     <!-- Settings Tab -->
-    <string name="title_settings">Settings</string>
-    <string name="pref_category_appearance">Appearance &amp; Theme</string>
-    <string name="pref_theme">Theme Mode</string>
-    <string name="pref_theme_summary">Follow system default, light, or dark mode</string>
-    <string name="theme_system">Follow System</string>
-    <string name="theme_light">Light Theme</string>
-    <string name="theme_dark">Dark Theme</string>
+    <string name="title_settings">الإعدادات والأمان</string>
+    <string name="pref_category_appearance">المظهر والثيم</string>
+    <string name="pref_theme">مظهر التطبيق</string>
+    <string name="pref_theme_summary">التبديل بين التلقائي والفاتح والداكن</string>
+    <string name="theme_system">تلقائي حسب النظام</string>
+    <string name="theme_light">الوضع الفاتح</string>
+    <string name="theme_dark">الوضع الداكن</string>
 
-    <string name="pref_category_cloning">Cloning &amp; Icons</string>
-    <string name="pref_auto_hue">Auto-Hue Shift</string>
-    <string name="pref_auto_hue_desc">Rotate icon colors for each clone instance</string>
-    <string name="pref_badge_icons_setting">Clone Number Badging</string>
-    <string name="pref_badge_icons_desc">Overlay #1, #2 badge on launcher home screen icons</string>
+    <string name="pref_category_cloning">خيارات الاستنساخ والأيقونات</string>
+    <string name="pref_auto_hue">تلوين الأيقونات تلقائياً (Hue)</string>
+    <string name="pref_auto_hue_desc">تغيير لون أيقونة كل نسخة تلقائياً لسهولة التمييز</string>
+    <string name="pref_badge_icons_setting">الشارة الرقمية على الأيقونات</string>
+    <string name="pref_badge_icons_desc">إضافة شارة #1، #2 على أيقونة النسخة</string>
 
-    <string name="pref_category_install">Installation Engine</string>
-    <string name="pref_shizuku_install_setting">Silent Shizuku / ADB Install</string>
-    <string name="pref_shizuku_install_desc">Direct silent background installation using Shizuku privileged shell (uid 2000)</string>
-    <string name="shizuku_status_authorized">Shizuku active (ADB shell granted)</string>
-    <string name="shizuku_status_permission_needed">Shizuku service running (tap to authorize)</string>
-    <string name="shizuku_status_not_running">Shizuku not running or not installed</string>
-    <string name="pref_root_install_setting">Silent Root Install</string>
-    <string name="pref_root_install_desc">Direct silent background installation using Magisk / APatch root access</string>
-    <string name="root_status_granted">Root access active (su uid=0)</string>
-    <string name="root_status_not_granted">Root not available (Non-root)</string>
+    <string name="pref_category_install">محرك التثبيت الصامت</string>
+    <string name="pref_shizuku_install_setting">التثبيت الصامت عبر Shizuku</string>
+    <string name="pref_shizuku_install_desc">تثبيت مباشر بالخلفية عبر صلاحية ADB Shell (UID 2000)</string>
+    <string name="shizuku_status_authorized">Shizuku نشط ومصرّح (UID 2000)</string>
+    <string name="shizuku_status_permission_needed">خدمة Shizuku تعمل — اضغط لمنح الصلاحية</string>
+    <string name="shizuku_status_not_running">خدمة Shizuku غير مشغّلة أو غير مثبتة</string>
+    <string name="pref_root_install_setting">التثبيت الصامت عبر Root</string>
+    <string name="pref_root_install_desc">تثبيت مباشر بالخلفية عبر Magisk / APatch (0755 Staging)</string>
+    <string name="root_status_granted">صلاحية Root نشطة (su uid=0)</string>
+    <string name="root_status_not_granted">صلاحية Root غير متوفرة</string>
 
-    <string name="pref_category_storage">Storage &amp; Cache</string>
-    <string name="pref_clear_cache">Clean Cache &amp; Staging</string>
-    <string name="pref_clear_cache_desc">Delete temporary APK builds and cached data</string>
-    <string name="toast_cache_cleared">Cleared %1$s of temporary staging files</string>
+    <string name="pref_category_storage">التخزين المعزول والكاش</string>
+    <string name="pref_clear_cache">تنظيف الكاش والملفات المؤقتة</string>
+    <string name="pref_clear_cache_desc">حذف ملفات staging و adb_stage المؤقتة</string>
+    <string name="toast_cache_cleared">تم تنظيف %1$s من الملفات المؤقتة</string>
 
-    <string name="pref_category_about">About E-Plus Cloner</string>
-    <string name="about_version">E-Plus Cloner v2.3.1 · E-Plus Bot</string>
-    <string name="about_desc">Developed by Omar (OmarOGM), Amr (amralm405) &amp; Abdalrhman (AboudiKhyri) — E-Plus Bot Team. Isolated Android app cloning engine for E-Plus Bot clients (Android 9–16).</string>
+    <string name="pref_category_about">حول البرنامج والتحديثات</string>
+    <string name="about_version">E-Plus Cloner v2.4.0 · E-Plus Bot</string>
+    <string name="about_desc">تطوير Omar (OmarOGM) وAmr (amralm405) وAbdalrhman (AboudiKhyri) — فريق E-Plus Bot. محرك استنساخ وعزل تطبيقات أندرويد لعملاء E-Plus Bot (Android 9–16).</string>
 
     <!-- Activation Gate -->
     <string name="act_title">E-Plus Cloner</string>
-    <string name="act_subtitle">بوابة تفعيل عملاء E-Plus Bot</string>
+    <string name="act_subtitle">بوابة تفعيل عملاء E-Plus Bot · RSA-4096</string>
     <string name="act_key_hint">أدخل مفتاح التفعيل</string>
-    <string name="act_button">تفعيل الدخول</string>
+    <string name="act_button">تفعيل والدخول إلى المساحة المعزولة</string>
     <string name="act_developers">Developed by Omar (OmarOGM), Amr (amralm405) &amp; Abdalrhman (AboudiKhyri) · E-Plus Bot Team</string>
 
     <!-- Permissions and dialogs -->
     <string name="install_permission_rationale">فعّل صلاحية تثبيت التطبيقات لـ E-Plus Cloner ليبدأ الاستنساخ والتثبيت تلقائياً.</string>
     <string name="toast_open_settings_failed">تعذر فتح صفحة الصلاحية تلقائياً — فعّل تثبيت التطبيقات غير المعروفة من إعدادات الهاتف.</string>
-    <string name="toast_clone_not_installed">This clone is not installed (it was removed?)</string>
+    <string name="toast_clone_not_installed">هذه النسخة غير مثبتة حالياً على الهاتف.</string>
     <plurals name="toast_clones_started">
-        <item quantity="one">Forging 1 clone of %2$s…</item>
-        <item quantity="other">Forging %1$d clones of %2$s…</item>
+        <item quantity="one">جاري إنشاء نسخة واحدة من %2$s…</item>
+        <item quantity="other">جاري إنشاء %1$d نسخ من %2$s…</item>
     </plurals>
 
     <!-- Notification channels -->
-    <string name="notif_channel_clone_jobs">Clone jobs</string>
-    <string name="notif_channel_clone_jobs_desc">Live progress while clones are being built and installed.</string>
-    <string name="notif_channel_install_jobs">Install results</string>
-    <string name="notif_channel_install_jobs_desc">Final result of every clone install.</string>
+    <string name="notif_channel_clone_jobs">مهام الاستنساخ</string>
+    <string name="notif_channel_clone_jobs_desc">التقدم المباشر أثناء بناء وتثبيت النسخ.</string>
+    <string name="notif_channel_install_jobs">نتائج التثبيت</string>
+    <string name="notif_channel_install_jobs_desc">النتيجة النهائية لكل عملية تثبيت نسخة.</string>
 
     <!-- Service + receiver notifications -->
-    <string name="notif_clone_running_title">Cloning in progress</string>
-    <string name="notif_preparing">Preparing clone…</string>
-    <string name="notif_clone_progress_arg">Clone %1$d of %2$d · %3$s</string>
-    <string name="notif_clone_installed_title">Clone installed: %1$s</string>
-    <string name="notif_clone_failed_title">Clone failed: %1$s</string>
-    <string name="notif_confirm_title">Confirmation needed: %1$s</string>
-    <string name="notif_confirm_text">Tap to approve the install from Android (or use the dialog just opened).</string>
-    <string name="notif_install_success_title">Clone installed: %1$s</string>
-    <string name="notif_install_success_text">The clone has been installed successfully. Launch it from the launcher or the Clones list.</string>
-    <string name="notif_install_failed_title">Clone install failed: %1$s</string>
+    <string name="notif_clone_running_title">الاستنساخ قيد التنفيذ</string>
+    <string name="notif_preparing">جاري تجهيز النسخة…</string>
+    <string name="notif_clone_progress_arg">نسخة %1$d من %2$d · %3$s</string>
+    <string name="notif_clone_installed_title">تم تثبيت النسخة: %1$s</string>
+    <string name="notif_clone_failed_title">تعذر استنساخ: %1$s</string>
+    <string name="notif_confirm_title">مطلوب تأكيد التثبيت: %1$s</string>
+    <string name="notif_confirm_text">اضغط للموافقة على التثبيت من أندرويد.</string>
+    <string name="notif_install_success_title">تم تثبيت النسخة: %1$s</string>
+    <string name="notif_install_success_text">تم تثبيت النسخة بنجاح ويمكنك تشغيلها الآن من قائمة النسخ.</string>
+    <string name="notif_install_failed_title">فشل تثبيت النسخة: %1$s</string>
     <string name="notif_install_failed_generic">تعذر إتمام تثبيت النسخة على الهاتف.</string>
 
     <!-- Clone steps surfaced in the notification/bus -->
     <string name="clone_step_starting">جاري التحضير وبدء الاستنساخ…</string>
 
     <!-- Batch selection and actions -->
-    <string name="action_select">Select</string>
-    <string name="action_select_all">Select All</string>
-    <string name="action_deselect_all">Deselect All</string>
-    <string name="action_close_selection">Close</string>
-    <string name="selected_count_format">%1$d selected</string>
-    <string name="btn_batch_clone">Batch Clone (%1$d)</string>
-    <string name="btn_batch_uninstall">Uninstall (%1$d)</string>
-    <string name="btn_batch_install">Install (%1$d)</string>
-    <string name="btn_batch_remove">Remove (%1$d)</string>
-    <string name="sheet_batch_clone_title">Batch Clone %1$d Apps</string>
-    <string name="confirm_batch_uninstall_title">Batch Uninstall Clones</string>
-    <string name="confirm_batch_uninstall_msg">Uninstall %1$d selected clones from your device?</string>
-    <string name="confirm_batch_remove_title">Remove Selected Clones</string>
-    <string name="confirm_batch_remove_msg">Remove %1$d selected clones from your list and delete any cached APK files?</string>
+    <string name="action_select">تحديد</string>
+    <string name="action_select_all">تحديد الكل</string>
+    <string name="action_deselect_all">إلغاء الكل</string>
+    <string name="action_close_selection">إغلاق</string>
+    <string name="selected_count_format">تم تحديد %1$d</string>
+    <string name="btn_batch_clone">استنساخ (%1$d)</string>
+    <string name="btn_batch_uninstall">إزالة (%1$d)</string>
+    <string name="btn_batch_install">تثبيت (%1$d)</string>
+    <string name="btn_batch_remove">حذف (%1$d)</string>
+    <string name="sheet_batch_clone_title">استنساخ جماعي لـ %1$d تطبيقات</string>
+    <string name="confirm_batch_uninstall_title">إلغاء تثبيت النسخ المحددة</string>
+    <string name="confirm_batch_uninstall_msg">هل تريد إلغاء تثبيت %1$d نسخ محددة من جهازك؟</string>
+    <string name="confirm_batch_remove_title">حذف النسخ المحددة</string>
+    <string name="confirm_batch_remove_msg">هل تريد إزالة %1$d نسخ من القائمة وحذف ملفات الـ APK المحفوظة لها؟</string>
 </resources>

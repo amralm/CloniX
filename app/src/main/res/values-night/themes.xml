@@ -14,8 +14,9 @@
         <item name="colorOnSurface">@color/eplus_on_surface_dark</item>
         <item name="colorOnSurfaceVariant">@color/eplus_on_surface_variant_dark</item>
         <item name="colorOutline">@color/eplus_outline_dark</item>
-        <item name="android:statusBarColor">@color/eplus_bg_dark</item>
-        <item name="android:navigationBarColor">@color/eplus_bg_dark</item>
+        <item name="android:statusBarColor">@color/eplus_surface_dark</item>
+        <item name="android:navigationBarColor">@color/eplus_surface_dark</item>
         <item name="android:windowLightStatusBar">false</item>
+        <item name="bottomSheetDialogTheme">@style/Theme.CloneForge.BottomSheetDialog</item>
     </style>
 </resources>

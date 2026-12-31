@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -28,10 +29,11 @@ import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
@@ -87,7 +89,10 @@ class MainActivity : AppCompatActivity() {
     private val history by lazy { CloneHistoryStore(this) }
     private val prefs by lazy { PreferencesManager(this) }
 
-    private lateinit var toolbar: MaterialToolbar
+    private lateinit var tvHeaderTitle: TextView
+    private lateinit var tvHeaderSubtitle: TextView
+    private lateinit var tvHeaderPlanPill: TextView
+    private lateinit var btnHeaderThemeToggle: MaterialButton
     private lateinit var bottomNav: BottomNavigationView
 
     // Live In-App Clone Progress Card Views
@@ -108,6 +113,7 @@ class MainActivity : AppCompatActivity() {
     // Tab 1: Apps views
     private lateinit var appAdapter: AppAdapter
     private lateinit var searchInput: TextInputEditText
+    private lateinit var chipGroupAppCategory: ChipGroup
     private lateinit var includeSystemSwitch: MaterialSwitch
     private lateinit var appRecycler: RecyclerView
     private lateinit var appEmptyView: TextView
@@ -124,6 +130,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cloneAdapter: CloneAdapter
     private lateinit var cloneRecycler: RecyclerView
     private lateinit var cloneEmptyView: View
+    private lateinit var tvClonesHeroCount: TextView
+    private lateinit var tvClonesHeroEngine: TextView
+    private lateinit var tvClonesHeroBound: TextView
+    private lateinit var btnClonesHeroNew: MaterialButton
     private lateinit var cloneCountBadge: TextView
     private lateinit var btnEmptyBrowseApps: MaterialButton
     private lateinit var btnClonesSyncAccounts: MaterialButton
@@ -156,6 +166,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvRootStatus: TextView
     private lateinit var rowClearCache: View
     private lateinit var tvCacheSummary: TextView
+    private lateinit var barCacheUsage: LinearProgressIndicator
     private lateinit var tvAboutVersion: TextView
     private lateinit var tvAboutDeviceInfo: TextView
     private lateinit var tvUpdateStatus: TextView
@@ -175,6 +186,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var allApps: List<AppItem> = emptyList()
+    private var selectedAppCategory: String = "all"
     private var pendingRequest: PendingCloneRequest? = null
     private var pendingDirectInstallEntries: List<CloneHistoryStore.CloneEntry> = emptyList()
     private var awaitingUnknownSourcesReturn: Boolean = false
@@ -228,6 +240,7 @@ class MainActivity : AppCompatActivity() {
         setupClonesTab()
         setupSettingsTab()
         setupBackPressHandler()
+        bottomNav.selectedItemId = R.id.nav_clones
 
         loadInstalledApps()
         collectCloneBus()
@@ -270,8 +283,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun initViews() {
-        toolbar = findViewById(R.id.toolbar_main)
+        tvHeaderTitle = findViewById(R.id.tv_header_title)
+        tvHeaderSubtitle = findViewById(R.id.tv_header_subtitle)
+        tvHeaderPlanPill = findViewById(R.id.tv_header_plan_pill)
+        btnHeaderThemeToggle = findViewById(R.id.btn_header_theme_toggle)
         bottomNav = findViewById(R.id.bottom_navigation)
+
+        btnHeaderThemeToggle.setOnClickListener {
+            val isDarkNow = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+            prefs.themeMode = if (isDarkNow) {
+                AppCompatDelegate.MODE_NIGHT_NO
+            } else {
+                AppCompatDelegate.MODE_NIGHT_YES
+            }
+        }
 
         cardLiveCloneProgress = findViewById(R.id.card_live_clone_progress)
         progCloneSpinner = findViewById(R.id.prog_clone_spinner)
@@ -297,6 +323,7 @@ class MainActivity : AppCompatActivity() {
 
         // Apps tab views
         searchInput = tabAppsView.findViewById(R.id.input_search)
+        chipGroupAppCategory = tabAppsView.findViewById(R.id.chip_group_app_category)
         includeSystemSwitch = tabAppsView.findViewById(R.id.switch_include_system)
         appRecycler = tabAppsView.findViewById(R.id.recycler_apps)
         appEmptyView = tabAppsView.findViewById(R.id.tv_empty_list)
@@ -312,6 +339,10 @@ class MainActivity : AppCompatActivity() {
         // Clones tab views
         cloneRecycler = tabClonesView.findViewById(R.id.recycler_clones)
         cloneEmptyView = tabClonesView.findViewById(R.id.ll_clones_empty)
+        tvClonesHeroCount = tabClonesView.findViewById(R.id.tv_clones_hero_count)
+        tvClonesHeroEngine = tabClonesView.findViewById(R.id.tv_clones_hero_engine)
+        tvClonesHeroBound = tabClonesView.findViewById(R.id.tv_clones_hero_bound)
+        btnClonesHeroNew = tabClonesView.findViewById(R.id.btn_clones_hero_new)
         cloneCountBadge = tabClonesView.findViewById(R.id.tv_clones_count_badge)
         btnEmptyBrowseApps = tabClonesView.findViewById(R.id.btn_empty_browse_apps)
         btnClonesSyncAccounts = tabClonesView.findViewById(R.id.btn_clones_sync_accounts)
@@ -344,6 +375,7 @@ class MainActivity : AppCompatActivity() {
         tvRootStatus = tabSettingsView.findViewById(R.id.tv_root_status)
         rowClearCache = tabSettingsView.findViewById(R.id.row_clear_cache)
         tvCacheSummary = tabSettingsView.findViewById(R.id.tv_cache_summary)
+        barCacheUsage = tabSettingsView.findViewById(R.id.bar_cache_usage)
         tvAboutVersion = tabSettingsView.findViewById(R.id.tv_about_version)
         tvAboutDeviceInfo = tabSettingsView.findViewById(R.id.tv_about_device_info)
         tvUpdateStatus = tabSettingsView.findViewById(R.id.tv_update_status)
@@ -379,13 +411,13 @@ class MainActivity : AppCompatActivity() {
         tabSettingsView.isVisible = tabIndex == 2
 
         when (tabIndex) {
-            0 -> toolbar.title = getString(R.string.app_title)
+            0 -> tvHeaderTitle.text = getString(R.string.title_installed_apps)
             1 -> {
-                toolbar.title = getString(R.string.title_your_clones)
+                tvHeaderTitle.text = getString(R.string.app_title)
                 renderClones()
             }
             2 -> {
-                toolbar.title = getString(R.string.title_settings)
+                tvHeaderTitle.text = getString(R.string.title_settings)
                 updateSettingsUi()
             }
         }
@@ -405,6 +437,15 @@ class MainActivity : AppCompatActivity() {
             override fun afterTextChanged(s: Editable?) = applyFilter()
         })
         includeSystemSwitch.setOnCheckedChangeListener { _, _ -> applyFilter() }
+        chipGroupAppCategory.setOnCheckedStateChangeListener { _, checkedIds ->
+            selectedAppCategory = when (checkedIds.firstOrNull()) {
+                R.id.chip_cat_rewards -> "rewards"
+                R.id.chip_cat_browsers -> "browsers"
+                R.id.chip_cat_social -> "social"
+                else -> "all"
+            }
+            applyFilter()
+        }
 
         btnAppsSelectMode.setOnClickListener {
             appAdapter.setSelectionMode(true)
@@ -436,7 +477,7 @@ class MainActivity : AppCompatActivity() {
             btnAppsSelectMode.isVisible = false
             tvAppsSelectionCount.text = getString(R.string.selected_count_format, count)
             btnAppsBatchClone.isEnabled = count > 0
-            btnAppsBatchClone.text = if (count > 0) "Clone ($count)" else "Clone"
+            btnAppsBatchClone.text = if (count > 0) "استنساخ ($count)" else "استنساخ"
             val total = appAdapter.itemCount
             btnAppsSelectAll.text = if (count == total && total > 0) {
                 getString(R.string.action_deselect_all)
@@ -465,8 +506,12 @@ class MainActivity : AppCompatActivity() {
             onCardClick = ::showCloneControlCenter,
             onBindAccountClick = ::showBindAccountDialog
         )
-        cloneRecycler.layoutManager = LinearLayoutManager(this)
+        cloneRecycler.layoutManager = GridLayoutManager(this, 2)
         cloneRecycler.adapter = cloneAdapter
+
+        btnClonesHeroNew.setOnClickListener {
+            bottomNav.selectedItemId = R.id.nav_apps
+        }
 
         btnEmptyBrowseApps.setOnClickListener {
             bottomNav.selectedItemId = R.id.nav_apps
@@ -549,13 +594,13 @@ class MainActivity : AppCompatActivity() {
             val countInstalled = selected.count { it.isInstalled }
 
             btnClonesBatchInstall.isEnabled = countInstallable > 0
-            btnClonesBatchInstall.text = if (countInstallable > 0) "Install ($countInstallable)" else "Install"
+            btnClonesBatchInstall.text = if (countInstallable > 0) "تثبيت ($countInstallable)" else "تثبيت"
 
             btnClonesBatchUninstall.isEnabled = countInstalled > 0
-            btnClonesBatchUninstall.text = if (countInstalled > 0) "Uninstall ($countInstalled)" else "Uninstall"
+            btnClonesBatchUninstall.text = if (countInstalled > 0) "إزالة ($countInstalled)" else "إزالة"
 
             btnClonesBatchRemove.isEnabled = count > 0
-            btnClonesBatchRemove.text = if (count > 0) "Remove ($count)" else "Remove"
+            btnClonesBatchRemove.text = if (count > 0) "حذف ($count)" else "حذف"
         } else {
             cardClonesSelectionBar.isVisible = false
             btnClonesSelectMode.isVisible = true
@@ -869,7 +914,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun populateAboutCardUi() {
         val pi = runCatching { packageManager.getPackageInfo(packageName, 0) }.getOrNull()
-        val verName = pi?.versionName.orEmpty().ifBlank { "2.3.1" }
+        val verName = pi?.versionName.orEmpty().ifBlank { "2.4.0" }
         val verCode = if (pi != null) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pi.longVersionCode
             else @Suppress("DEPRECATION") pi.versionCode.toLong()
@@ -947,6 +992,21 @@ class MainActivity : AppCompatActivity() {
                         switchPrefRoot.isEnabled = false
                         switchPrefRoot.isChecked = false
                     }
+
+                    when {
+                        hasShizukuGranted -> {
+                            tvClonesHeroEngine.text = "محرك العزل · Shizuku UID 2000"
+                            tvHeaderSubtitle.text = "مساحة معزولة · Shizuku"
+                        }
+                        hasRoot -> {
+                            tvClonesHeroEngine.text = "محرك العزل · Root (su=0)"
+                            tvHeaderSubtitle.text = "مساحة معزولة · Root"
+                        }
+                        else -> {
+                            tvClonesHeroEngine.text = "محرك العزل · مثبّت النظام"
+                            tvHeaderSubtitle.text = getString(R.string.app_subtitle)
+                        }
+                    }
                 } finally {
                     isUpdatingSettingsUi = false
                 }
@@ -959,6 +1019,7 @@ class MainActivity : AppCompatActivity() {
         tvLicenseMaskedKey.text = summary.maskedKey
         tvLicensePlanBadge.text = "${summary.planDisplay} · متصل ومربوط بالبوت"
         tvLicenseExpiryInfo.text = summary.expiryDisplay
+        tvHeaderPlanPill.text = summary.planDisplay.trim().uppercase().take(12).ifBlank { "PRO" }
     }
 
     private fun kickToActivation(reason: String) {
@@ -1037,10 +1098,12 @@ class MainActivity : AppCompatActivity() {
                 if (dir.exists()) dir.walkTopDown().filter { it.isFile }.sumOf { it.length() } else 0L
             }
             val mb = sizeBytes / (1024.0 * 1024.0)
-            val text = String.format(java.util.Locale.US, "%.2f MB cached", mb)
+            val text = String.format(java.util.Locale.US, "%.2f MB ملفات مؤقتة", mb)
+            val pct = if (mb > 0.05) ((mb / 200.0) * 100.0).toInt().coerceIn(5, 100) else 0
             withContext(Dispatchers.Main) {
                 if (!isFinishing && !isDestroyed) {
                     tvCacheSummary.text = text
+                    barCacheUsage.setProgressCompat(pct, true)
                 }
             }
         }
@@ -1344,20 +1407,49 @@ class MainActivity : AppCompatActivity() {
 
     private fun isSelf(packageName: String): Boolean = packageName == this.packageName
 
+    private fun matchesAppCategory(app: AppItem, category: String): Boolean {
+        if (category == "all") return true
+        val pkg = app.packageName.lowercase()
+        val lbl = app.label.lowercase()
+        return when (category) {
+            "rewards" -> pkg.startsWith("com.microsoft.") ||
+                lbl.contains("bing") || lbl.contains("rewards") || lbl.contains("start") || lbl.contains("edge")
+            "browsers" -> pkg.contains("browser") || pkg.contains("chrome") || pkg.contains("firefox") ||
+                pkg.contains("brave") || pkg.contains("opera") || pkg.contains("emmx") ||
+                pkg.contains("sbrowser") || pkg.contains("kiwi") || pkg.contains("duckduckgo") ||
+                lbl.contains("browser") || lbl.contains("edge") || lbl.contains("chrome")
+            "social" -> pkg.contains("whatsapp") || pkg.contains("telegram") || pkg.contains("facebook") ||
+                pkg.contains("instagram") || pkg.contains("twitter") || pkg.contains("discord") ||
+                pkg.contains("tiktok") || pkg.contains("musically") || pkg.contains("snapchat") ||
+                pkg.contains("messenger") || pkg.contains("viber")
+            else -> true
+        }
+    }
+
+    private fun appSortPriority(app: AppItem): Int = when {
+        app.packageName == "com.microsoft.bing" -> 0
+        app.packageName == "com.microsoft.emmx" -> 1
+        app.packageName.startsWith("com.microsoft.") -> 2
+        else -> 3
+    }
+
     private fun applyFilter() {
         if (!this::appAdapter.isInitialized) return
         val query = searchInput.text?.toString()?.trim()?.lowercase().orEmpty()
         val includeSystem = includeSystemSwitch.isChecked
-        val filtered = allApps.filter { app ->
-            (!app.isSystem || includeSystem) &&
+        val filtered = allApps
+            .filter { app ->
+                (!app.isSystem || includeSystem) &&
+                    matchesAppCategory(app, selectedAppCategory) &&
                     (query.isEmpty() ||
-                            app.label.lowercase().contains(query) ||
-                            app.packageName.lowercase().contains(query))
-        }
+                        app.label.lowercase().contains(query) ||
+                        app.packageName.lowercase().contains(query))
+            }
+            .sortedWith(compareBy<AppItem>({ appSortPriority(it) }, { it.label.lowercase() }))
         appAdapter.submitList(filtered)
         appEmptyView.isVisible = filtered.isEmpty()
         appRecycler.isVisible = filtered.isNotEmpty()
-        appCountBadge.text = "${filtered.size} apps"
+        appCountBadge.text = "${filtered.size} تطبيق"
     }
 
     private fun renderClones() {
@@ -1382,10 +1474,16 @@ class MainActivity : AppCompatActivity() {
                 cloneRecycler.isVisible = items.isNotEmpty()
                 val installedCount = items.count { it.isInstalled }
                 val boundCount = items.count { it.entry.boundEmail.isNotBlank() }
+                tvClonesHeroCount.text = installedCount.toString()
                 cloneCountBadge.text = if (boundCount > 0) {
                     "$installedCount مثبتة · $boundCount مربوطة بحساب"
                 } else {
                     "$installedCount مثبتة"
+                }
+                tvClonesHeroBound.text = if (boundCount > 0) {
+                    "$boundCount حساب مربوط"
+                } else {
+                    "متزامن مع البوت"
                 }
             }
         }
@@ -1973,9 +2071,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showCloneSheet(app: AppItem) {
-        val dialog = BottomSheetDialog(this)
+        val dialog = BottomSheetDialog(this, R.style.Theme_CloneForge_BottomSheetDialog)
         val sheet = layoutInflater.inflate(R.layout.sheet_clone, null)
         dialog.setContentView(sheet)
+        dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        dialog.behavior.skipCollapsed = true
+
+        val sheetIcon = sheet.findViewById<ImageView>(R.id.iv_sheet_app_icon)
+        val sheetBadgePreview = sheet.findViewById<TextView>(R.id.tv_sheet_badge_preview)
+        val sheetCloseBtn = sheet.findViewById<View>(R.id.btn_sheet_close)
+        if (app.icon != null) sheetIcon?.setImageDrawable(app.icon) else sheetIcon?.setImageResource(R.mipmap.ic_launcher)
+        sheetCloseBtn?.setOnClickListener { dialog.dismiss() }
 
         val title = sheet.findViewById<TextView>(R.id.tv_sheet_app)
         val prefixInput = sheet.findViewById<TextInputEditText>(R.id.edit_prefix)
@@ -2192,7 +2298,8 @@ class MainActivity : AppCompatActivity() {
             try {
                 editCount.setText(v.toString())
                 editCount.setSelection(editCount.text?.length ?: 0)
-                startBtn.text = if (v == 1) getString(R.string.button_start_clones) else "Create $v Clones"
+                sheetBadgePreview?.text = if (v > 1) "×$v" else "1"
+                startBtn.text = if (v == 1) getString(R.string.button_start_clones) else "إنشاء $v نسخ الآن"
                 updateAccountUiForCount(v)
                 when (v) {
                     1 -> chipGroup.check(R.id.chip_count_1)
@@ -2239,7 +2346,8 @@ class MainActivity : AppCompatActivity() {
                     setCount(MAX_CLONE_COUNT)
                     return
                 }
-                startBtn.text = if (num == 1) getString(R.string.button_start_clones) else "Create $num Clones"
+                sheetBadgePreview?.text = if (num > 1) "×$num" else "1"
+                startBtn.text = if (num == 1) getString(R.string.button_start_clones) else "إنشاء $num نسخ الآن"
                 updateAccountUiForCount(num)
             }
         })
@@ -2306,9 +2414,18 @@ class MainActivity : AppCompatActivity() {
 
     private fun showBatchCloneSheet(selectedApps: List<AppItem>) {
         if (selectedApps.isEmpty()) return
-        val dialog = BottomSheetDialog(this)
+        val dialog = BottomSheetDialog(this, R.style.Theme_CloneForge_BottomSheetDialog)
         val sheet = layoutInflater.inflate(R.layout.sheet_clone, null)
         dialog.setContentView(sheet)
+        dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        dialog.behavior.skipCollapsed = true
+
+        val sheetIcon = sheet.findViewById<ImageView>(R.id.iv_sheet_app_icon)
+        val sheetBadgePreview = sheet.findViewById<TextView>(R.id.tv_sheet_badge_preview)
+        val sheetCloseBtn = sheet.findViewById<View>(R.id.btn_sheet_close)
+        sheetIcon?.setImageResource(R.drawable.ic_clones)
+        sheetBadgePreview?.text = selectedApps.size.toString()
+        sheetCloseBtn?.setOnClickListener { dialog.dismiss() }
 
         val title = sheet.findViewById<TextView>(R.id.tv_sheet_app)
         val hint = sheet.findViewById<TextView>(R.id.tv_sheet_hint)
@@ -2377,7 +2494,7 @@ class MainActivity : AppCompatActivity() {
         fun updateButtonText() {
             val countPerApp = getCount()
             val totalClones = countPerApp * selectedApps.size
-            startBtn.text = "Forge $totalClones Clones ($countPerApp per app)"
+            startBtn.text = "إنشاء $totalClones نسخ ($countPerApp لكل تطبيق)"
         }
 
         var isProgrammaticCountUpdate = false

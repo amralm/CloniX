@@ -15,16 +15,37 @@
 
         <dev.cloneforge.app.ui.NeonLogoView
             android:id="@+id/neon_logo_view"
-            android:layout_width="116dp"
-            android:layout_height="116dp"
-            android:layout_marginTop="16dp"
-            android:layout_marginBottom="16dp" />
+            android:layout_width="112dp"
+            android:layout_height="112dp"
+            android:layout_marginTop="20dp"
+            android:layout_marginBottom="14dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:text="@string/act_title"
+            android:textColor="?attr/colorOnSurface"
+            android:textSize="26sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:layout_marginBottom="20dp"
+            android:gravity="center"
+            android:text="@string/act_subtitle"
+            android:textColor="?attr/colorPrimary"
+            android:textSize="13sp"
+            android:textStyle="bold" />
 
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             app:cardBackgroundColor="?attr/colorSurfaceContainer"
-            app:cardCornerRadius="22dp"
+            app:cardCornerRadius="24dp"
+            app:cardElevation="0dp"
             app:strokeColor="?attr/colorOutline"
             app:strokeWidth="1.2dp">
 
@@ -32,50 +53,37 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:padding="22dp">
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center"
-                    android:text="@string/act_title"
-                    android:textColor="?attr/colorOnSurface"
-                    android:textSize="26sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:gravity="center"
-                    android:text="@string/act_subtitle"
-                    android:textColor="?attr/colorPrimary"
-                    android:textSize="13sp" />
+                android:padding="20dp">
 
                 <TextView
                     android:id="@+id/tv_device_id"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="18dp"
-                    android:background="?attr/colorSurfaceContainerHigh"
+                    android:background="@drawable/bg_pill_indigo"
                     android:clickable="true"
-                    android:drawablePadding="8dp"
+                    android:drawablePadding="10dp"
                     android:focusable="true"
                     android:gravity="center_vertical"
-                    android:padding="12dp"
-                    android:textColor="?attr/colorOnSurfaceVariant"
-                    android:textSize="11sp"
+                    android:paddingHorizontal="14dp"
+                    android:paddingVertical="12dp"
+                    android:textColor="?attr/colorOnSurface"
+                    android:textSize="11.5sp"
                     android:typeface="monospace"
                     app:drawableEndCompat="@drawable/ic_copy_modern"
                     app:drawableTint="?attr/colorPrimary" />
 
                 <com.google.android.material.textfield.TextInputLayout
                     android:id="@+id/til_license_key"
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="16dp"
                     android:hint="@string/act_key_hint"
-                    app:boxBackgroundColor="?attr/colorSurface"
+                    app:boxBackgroundColor="?attr/colorSurfaceContainerHigh"
+                    app:boxCornerRadiusBottomEnd="16dp"
+                    app:boxCornerRadiusBottomStart="16dp"
+                    app:boxCornerRadiusTopEnd="16dp"
+                    app:boxCornerRadiusTopStart="16dp"
                     app:boxStrokeColor="?attr/colorPrimary"
                     app:endIconContentDescription="لصق مفتاح التفعيل"
                     app:endIconDrawable="@drawable/ic_paste_modern"
@@ -90,7 +98,8 @@
                         android:inputType="textCapCharacters|textNoSuggestions"
                         android:maxLength="128"
                         android:singleLine="true"
-                        android:textColor="?attr/colorOnSurface" />
+                        android:textColor="?attr/colorOnSurface"
+                        android:typeface="monospace" />
                 </com.google.android.material.textfield.TextInputLayout>
 
                 <com.google.android.material.checkbox.MaterialCheckBox
@@ -109,8 +118,8 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:textColor="#F87171"
-                    android:textSize="13sp"
+                    android:textColor="@color/eplus_rose_soft"
+                    android:textSize="12.5sp"
                     android:visibility="gone" />
 
                 <com.google.android.material.button.MaterialButton
@@ -121,10 +130,10 @@
                     android:text="@string/act_button"
                     android:textAllCaps="false"
                     android:textColor="?attr/colorOnPrimary"
-                    android:textSize="15sp"
+                    android:textSize="14.5sp"
                     android:textStyle="bold"
                     app:backgroundTint="?attr/colorPrimary"
-                    app:cornerRadius="14dp" />
+                    app:cornerRadius="16dp" />
 
                 <ProgressBar
                     android:id="@+id/progress_activate"
@@ -133,16 +142,16 @@
                     android:layout_gravity="center_horizontal"
                     android:layout_marginTop="10dp"
                     android:visibility="gone" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="18dp"
-                    android:gravity="center"
-                    android:text="@string/act_developers"
-                    android:textColor="?attr/colorOnSurfaceVariant"
-                    android:textSize="11sp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:gravity="center"
+            android:text="@string/act_developers"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            android:textSize="11sp" />
     </LinearLayout>
 </ScrollView>

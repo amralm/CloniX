@@ -17,6 +17,7 @@
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:theme="@style/Theme.CloneForge"
+        android:supportsRtl="true"
         android:largeHeap="true"
         android:allowBackup="false">
 

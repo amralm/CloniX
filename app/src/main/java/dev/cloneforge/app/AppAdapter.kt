@@ -1,5 +1,6 @@
 package dev.cloneforge.app
 
+import android.graphics.Color
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -10,6 +11,7 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.checkbox.MaterialCheckBox
+import com.google.android.material.color.MaterialColors
 
 /**
  * RecyclerView adapter for the installed-app list, backed by [AppItem] rows.
@@ -103,22 +105,40 @@ class AppAdapter(
 
         holder.label.text = item.label
         holder.packageName.text = item.packageName
+        holder.recommendedBadge?.visibility =
+            if (item.packageName == "com.microsoft.bing") View.VISIBLE else View.GONE
+
         if (item.icon != null) {
             holder.icon.setImageDrawable(item.icon)
         } else {
             holder.icon.setImageResource(R.mipmap.ic_launcher)
         }
 
+        val primaryColor = MaterialColors.getColor(
+            holder.itemView,
+            androidx.appcompat.R.attr.colorPrimary,
+            ContextCompat.getColor(holder.itemView.context, R.color.cf_primary)
+        )
+        val outlineColor = MaterialColors.getColor(
+            holder.itemView,
+            com.google.android.material.R.attr.colorOutline,
+            Color.parseColor("#334155")
+        )
+        val density = holder.itemView.resources.displayMetrics.density
+        val defaultStrokePx = (1f * density).toInt().coerceAtLeast(1)
+        val selectedStrokePx = (2.5f * density).toInt().coerceAtLeast(2)
+
         if (isSelectionMode) {
             holder.checkBox.visibility = View.VISIBLE
             holder.checkBox.isChecked = isSelected
             holder.btnClone?.visibility = View.GONE
-            holder.cardView.strokeWidth = if (isSelected) 4 else 0
-            holder.cardView.strokeColor = ContextCompat.getColor(holder.itemView.context, R.color.cf_primary)
+            holder.cardView.strokeWidth = if (isSelected) selectedStrokePx else defaultStrokePx
+            holder.cardView.strokeColor = if (isSelected) primaryColor else outlineColor
         } else {
             holder.checkBox.visibility = View.GONE
             holder.btnClone?.visibility = View.VISIBLE
-            holder.cardView.strokeWidth = 0
+            holder.cardView.strokeWidth = defaultStrokePx
+            holder.cardView.strokeColor = outlineColor
         }
 
         holder.itemView.setOnClickListener {
@@ -151,6 +171,7 @@ class AppAdapter(
         val checkBox: MaterialCheckBox = view.findViewById(R.id.cb_app_select)
         val icon: ImageView = view.findViewById(R.id.iv_app_icon)
         val label: TextView = view.findViewById(R.id.tv_app_label)
+        val recommendedBadge: TextView? = view.findViewById(R.id.tv_app_recommended_badge)
         val packageName: TextView = view.findViewById(R.id.tv_app_package)
         val btnClone: View? = view.findViewById(R.id.btn_item_clone)
     }

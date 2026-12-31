@@ -6,20 +6,24 @@
     android:layout_height="match_parent"
     android:orientation="vertical">
 
+    <!-- Modern Search Bar -->
     <com.google.android.material.textfield.TextInputLayout
         android:id="@+id/til_search"
         style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginStart="16dp"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="12dp"
         android:layout_marginEnd="16dp"
         android:hint="@string/hint_search"
-        app:boxCornerRadiusBottomEnd="16dp"
-        app:boxCornerRadiusBottomStart="16dp"
-        app:boxCornerRadiusTopEnd="16dp"
-        app:boxCornerRadiusTopStart="16dp"
-        app:startIconDrawable="@android:drawable/ic_menu_search">
+        app:boxBackgroundColor="?attr/colorSurfaceContainerHigh"
+        app:boxCornerRadiusBottomEnd="18dp"
+        app:boxCornerRadiusBottomStart="18dp"
+        app:boxCornerRadiusTopEnd="18dp"
+        app:boxCornerRadiusTopStart="18dp"
+        app:boxStrokeColor="?attr/colorPrimary"
+        app:startIconDrawable="@android:drawable/ic_menu_search"
+        app:startIconTint="?attr/colorOnSurfaceVariant">
 
         <com.google.android.material.textfield.TextInputEditText
             android:id="@+id/input_search"
@@ -27,71 +31,142 @@
             android:layout_height="wrap_content"
             android:imeOptions="actionSearch"
             android:inputType="text"
-            android:maxLines="1" />
+            android:maxLines="1"
+            android:textSize="13.5sp" />
     </com.google.android.material.textfield.TextInputLayout>
 
-    <LinearLayout
-        android:id="@+id/ll_filter_row"
+    <!-- Category Filter Pills -->
+    <HorizontalScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="16dp"
-        android:paddingTop="12dp"
-        android:paddingEnd="16dp"
-        android:paddingBottom="6dp">
+        android:layout_marginTop="10dp"
+        android:clipToPadding="false"
+        android:paddingHorizontal="16dp"
+        android:scrollbars="none">
 
-        <TextView
-            android:id="@+id/tv_installed_header"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="@string/title_installed_apps"
-            android:textAppearance="?attr/textAppearanceTitleMedium" />
-
-        <TextView
-            android:id="@+id/tv_app_count_badge"
+        <com.google.android.material.chip.ChipGroup
+            android:id="@+id/chip_group_app_category"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="12dp"
-            android:alpha="0.6"
-            android:textAppearance="?attr/textAppearanceBodySmall" />
+            app:selectionRequired="true"
+            app:singleLine="true"
+            app:singleSelection="true">
 
-        <com.google.android.material.materialswitch.MaterialSwitch
-            android:id="@+id/switch_include_system"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/switch_include_system" />
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chip_cat_all"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="الكل" />
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btn_apps_select_mode"
-            style="@style/Widget.Material3.Button.TonalButton"
-            android:layout_width="wrap_content"
-            android:layout_height="36dp"
-            android:layout_marginStart="8dp"
-            android:insetLeft="0dp"
-            android:insetTop="0dp"
-            android:insetRight="0dp"
-            android:insetBottom="0dp"
-            android:paddingHorizontal="10dp"
-            android:text="@string/action_select"
-            android:textSize="12sp"
-            app:cornerRadius="18dp"
-            app:icon="@drawable/ic_checklist"
-            app:iconSize="16dp" />
-    </LinearLayout>
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chip_cat_rewards"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="مكافآت وبحث" />
 
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chip_cat_browsers"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="متصفحات" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chip_cat_social"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="تواصل" />
+        </com.google.android.material.chip.ChipGroup>
+    </HorizontalScrollView>
+
+    <!-- System Switch + Count + Multi-Select Card -->
     <com.google.android.material.card.MaterialCardView
-        android:id="@+id/card_apps_selection_bar"
-        style="?attr/materialCardViewFilledStyle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="16dp"
-        android:layout_marginTop="4dp"
+        android:layout_marginTop="6dp"
+        android:layout_marginBottom="8dp"
+        app:cardBackgroundColor="?attr/colorSurfaceContainer"
+        app:cardCornerRadius="16dp"
+        app:cardElevation="0dp"
+        app:strokeColor="?attr/colorOutline"
+        app:strokeWidth="1dp">
+
+        <LinearLayout
+            android:id="@+id/ll_filter_row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="8dp">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tv_installed_header"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/title_installed_apps"
+                    android:textColor="?attr/colorOnSurface"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tv_app_count_badge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textColor="?attr/colorOnSurfaceVariant"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/switch_include_system"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/switch_include_system"
+                android:textSize="11.5sp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_apps_select_mode"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_marginStart="8dp"
+                android:insetLeft="0dp"
+                android:insetTop="0dp"
+                android:insetRight="0dp"
+                android:insetBottom="0dp"
+                android:paddingHorizontal="10dp"
+                android:text="@string/action_select"
+                android:textAllCaps="false"
+                android:textSize="11.5sp"
+                app:cornerRadius="12dp"
+                app:icon="@drawable/ic_checklist"
+                app:iconSize="15dp" />
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+    <!-- Batch Selection Bar -->
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/card_apps_selection_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="16dp"
         android:layout_marginBottom="8dp"
         android:visibility="gone"
+        app:cardBackgroundColor="?attr/colorPrimaryContainer"
         app:cardCornerRadius="16dp"
-        app:cardElevation="2dp"
+        app:cardElevation="0dp"
+        app:strokeColor="?attr/colorPrimary"
         app:strokeWidth="1dp">
 
         <LinearLayout
@@ -105,26 +180,27 @@
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_apps_selection_close"
                 style="@style/Widget.Material3.Button.IconButton"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
                 android:contentDescription="@string/action_close_selection"
                 app:icon="@drawable/ic_close"
-                app:iconSize="20dp" />
+                app:iconSize="18dp" />
 
             <TextView
                 android:id="@+id/tv_apps_selection_count"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
+                android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:text="0 selected"
-                android:textAppearance="?attr/textAppearanceTitleSmall" />
+                android:text="تم تحديد 0"
+                android:textAppearance="?attr/textAppearanceTitleSmall"
+                android:textColor="?attr/colorOnSurface" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_apps_select_all"
                 style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="wrap_content"
-                android:layout_height="38dp"
+                android:layout_height="36dp"
                 android:layout_marginEnd="6dp"
                 android:insetLeft="0dp"
                 android:insetTop="0dp"
@@ -138,17 +214,18 @@
                 android:id="@+id/btn_apps_batch_clone"
                 style="@style/Widget.Material3.Button"
                 android:layout_width="wrap_content"
-                android:layout_height="38dp"
+                android:layout_height="36dp"
                 android:insetLeft="0dp"
                 android:insetTop="0dp"
                 android:insetRight="0dp"
                 android:insetBottom="0dp"
                 android:paddingHorizontal="14dp"
-                android:text="Clone"
+                android:text="استنساخ"
+                android:textAllCaps="false"
                 android:textSize="12sp"
-                app:cornerRadius="19dp"
+                app:cornerRadius="12dp"
                 app:icon="@drawable/ic_clones"
-                app:iconSize="16dp" />
+                app:iconSize="15dp" />
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
 
@@ -162,7 +239,7 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:clipToPadding="false"
-            android:paddingBottom="16dp"
+            android:paddingBottom="20dp"
             android:scrollbars="vertical" />
 
         <TextView
@@ -173,8 +250,8 @@
             android:layout_margin="32dp"
             android:gravity="center"
             android:text="@string/empty_app_list"
-            android:textAppearance="?attr/textAppearanceBodyMedium"
-            android:alpha="0.6"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            android:textSize="13sp"
             android:visibility="gone" />
 
         <ProgressBar

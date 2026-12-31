@@ -94,10 +94,10 @@ class NeonLogoView @JvmOverloads constructor(
         val cx = w / 2f
         val cy = h / 2f
         val colors = intArrayOf(
-            Color.parseColor("#F4F4F5"),
-            Color.parseColor("#9CA3AF"),
+            Color.parseColor("#6366F1"),
+            Color.parseColor("#9333EA"),
             Color.parseColor("#34D399"),
-            Color.parseColor("#F4F4F5")
+            Color.parseColor("#6366F1")
         )
         sweepShader = SweepGradient(cx, cy, colors, floatArrayOf(0f, 0.35f, 0.7f, 1f))
         val radius = min(w, h) / 2f

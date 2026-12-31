@@ -2,39 +2,47 @@
 <resources>
     <color name="ic_launcher_background">#000000</color>
 
-    <!-- SSOT E-Plus Platinum Silver + Emerald Accent (AMOLED Dark Theme) -->
-    <color name="eplus_bg_dark">#000000</color>
-    <color name="eplus_surface_dark">#0B0B0D</color>
-    <color name="eplus_surface_container_dark">#141417</color>
-    <color name="eplus_surface_high_dark">#1E1E22</color>
-    <color name="eplus_primary_dark">#D4D4D8</color>
-    <color name="eplus_on_primary_dark">#09090B</color>
-    <color name="eplus_primary_container_dark">#27272A</color>
-    <color name="eplus_on_primary_container_dark">#F4F4F5</color>
-    <color name="eplus_secondary_container_dark">#222226</color>
-    <color name="eplus_on_secondary_container_dark">#E4E4E7</color>
-    <color name="eplus_on_surface_dark">#FAFAFA</color>
-    <color name="eplus_on_surface_variant_dark">#9CA3AF</color>
-    <color name="eplus_outline_dark">#2E2E34</color>
+    <!-- Modern E-Plus Indigo/Slate Dark Theme (matches approved UI preview) -->
+    <color name="eplus_bg_dark">#0F131F</color>
+    <color name="eplus_surface_dark">#131826</color>
+    <color name="eplus_surface_container_dark">#161C2E</color>
+    <color name="eplus_surface_high_dark">#1E293B</color>
+    <color name="eplus_primary_dark">#6366F1</color>
+    <color name="eplus_on_primary_dark">#FFFFFF</color>
+    <color name="eplus_primary_container_dark">#262B52</color>
+    <color name="eplus_on_primary_container_dark">#C7D2FE</color>
+    <color name="eplus_secondary_container_dark">#1E293B</color>
+    <color name="eplus_on_secondary_container_dark">#E2E8F0</color>
+    <color name="eplus_on_surface_dark">#F1F5F9</color>
+    <color name="eplus_on_surface_variant_dark">#94A3B8</color>
+    <color name="eplus_outline_dark">#334155</color>
 
-    <!-- SSOT E-Plus Platinum Graphite + Emerald Accent (Light Theme) -->
-    <color name="eplus_bg_light">#F7F7F8</color>
+    <!-- Modern E-Plus Crisp Slate Light Theme (matches approved UI preview) -->
+    <color name="eplus_bg_light">#F8FAFC</color>
     <color name="eplus_surface_light">#FFFFFF</color>
-    <color name="eplus_surface_container_light">#EFEFF2</color>
-    <color name="eplus_surface_high_light">#E4E4E8</color>
-    <color name="eplus_primary_light">#3F3F46</color>
+    <color name="eplus_surface_container_light">#FFFFFF</color>
+    <color name="eplus_surface_high_light">#F1F5F9</color>
+    <color name="eplus_primary_light">#4F46E5</color>
     <color name="eplus_on_primary_light">#FFFFFF</color>
-    <color name="eplus_primary_container_light">#E4E4E7</color>
-    <color name="eplus_on_primary_container_light">#18181B</color>
-    <color name="eplus_secondary_container_light">#E4E4E7</color>
-    <color name="eplus_on_secondary_container_light">#27272A</color>
-    <color name="eplus_on_surface_light">#18181B</color>
-    <color name="eplus_on_surface_variant_light">#52525B</color>
-    <color name="eplus_outline_light">#D4D4D8</color>
+    <color name="eplus_primary_container_light">#EEF2FF</color>
+    <color name="eplus_on_primary_container_light">#3730A3</color>
+    <color name="eplus_secondary_container_light">#F1F5F9</color>
+    <color name="eplus_on_secondary_container_light">#334155</color>
+    <color name="eplus_on_surface_light">#0F172A</color>
+    <color name="eplus_on_surface_variant_light">#64748B</color>
+    <color name="eplus_outline_light">#CBD5E1</color>
 
-    <!-- Subtle Emerald Status Accent -->
-    <color name="eplus_emerald">#34D399</color>
+    <!-- Brand & Semantic Accents -->
+    <color name="eplus_indigo">#4F46E5</color>
+    <color name="eplus_indigo_light">#6366F1</color>
+    <color name="eplus_purple">#9333EA</color>
+    <color name="eplus_emerald">#10B981</color>
+    <color name="eplus_emerald_bright">#34D399</color>
     <color name="eplus_emerald_light">#059669</color>
+    <color name="eplus_amber">#F59E0B</color>
+    <color name="eplus_rose">#F43F5E</color>
+    <color name="eplus_rose_soft">#F87171</color>
+    <color name="eplus_sky">#0EA5E9</color>
 
     <!-- Legacy aliases kept for compatibility -->
     <color name="cf_primary">@color/eplus_primary_dark</color>

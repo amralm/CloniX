@@ -17,6 +17,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.checkbox.MaterialCheckBox
+import com.google.android.material.color.MaterialColors
 
 data class CloneItem(
     val entry: CloneHistoryStore.CloneEntry,
@@ -103,7 +104,16 @@ class CloneAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): CloneViewHolder {
         val view = LayoutInflater.from(parent.context).inflate(R.layout.item_clone, parent, false)
-        return CloneViewHolder(view, iconCache, onOpenClick, onInstallClick, onUninstallClick, onRemoveClick, onCardClick, onBindAccountClick)
+        return CloneViewHolder(
+            view,
+            iconCache,
+            onOpenClick,
+            onInstallClick,
+            onUninstallClick,
+            onRemoveClick,
+            onCardClick,
+            onBindAccountClick
+        )
     }
 
     override fun onBindViewHolder(holder: CloneViewHolder, position: Int) {
@@ -111,6 +121,7 @@ class CloneAdapter(
         val isSelected = selectedClonePackages.contains(item.entry.clonePackage)
         holder.bind(
             item = item,
+            positionIndex = position,
             isSelected = isSelected,
             isSelectionMode = isSelectionMode,
             onToggleSelection = { toggleSelection(it) },
@@ -132,8 +143,10 @@ class CloneAdapter(
         private val onBindAccountClick: ((CloneHistoryStore.CloneEntry) -> Unit)?
     ) : RecyclerView.ViewHolder(itemView) {
         private val cardView: MaterialCardView = itemView.findViewById(R.id.card_clone_item)
+        private val accentBar: View? = itemView.findViewById(R.id.view_clone_accent_bar)
         private val checkBox: MaterialCheckBox = itemView.findViewById(R.id.cb_clone_select)
         private val iconView: ImageView = itemView.findViewById(R.id.iv_clone_icon)
+        private val indexBadgeView: TextView? = itemView.findViewById(R.id.tv_clone_index_badge)
         private val labelView: TextView = itemView.findViewById(R.id.tv_clone_label)
         private val pkgView: TextView = itemView.findViewById(R.id.tv_clone_package)
         private val accountChipView: View = itemView.findViewById(R.id.ll_clone_account_chip)
@@ -147,6 +160,7 @@ class CloneAdapter(
 
         fun bind(
             item: CloneItem,
+            positionIndex: Int,
             isSelected: Boolean,
             isSelectionMode: Boolean,
             onToggleSelection: (String) -> Unit,
@@ -157,22 +171,40 @@ class CloneAdapter(
             labelView.text = entry.cloneLabel
             pkgView.text = entry.clonePackage
 
-            val primaryColor = com.google.android.material.color.MaterialColors.getColor(
+            val cloneNum = CLONE_INDEX_REGEX.find(entry.clonePackage)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: (positionIndex + 1)
+            val accentColor = ACCENT_COLORS[(cloneNum - 1).coerceAtLeast(0) % ACCENT_COLORS.size]
+            accentBar?.backgroundTintList = ColorStateList.valueOf(accentColor)
+            indexBadgeView?.text = cloneNum.toString()
+            indexBadgeView?.backgroundTintList = ColorStateList.valueOf(accentColor)
+
+            val primaryColor = MaterialColors.getColor(
                 itemView,
                 androidx.appcompat.R.attr.colorPrimary,
                 ContextCompat.getColor(itemView.context, R.color.cf_primary)
             )
+            val outlineColor = MaterialColors.getColor(
+                itemView,
+                com.google.android.material.R.attr.colorOutline,
+                Color.parseColor("#334155")
+            )
+            val mutedColor = MaterialColors.getColor(
+                itemView,
+                com.google.android.material.R.attr.colorOnSurfaceVariant,
+                Color.parseColor("#94A3B8")
+            )
+
             if (entry.boundEmail.isNotBlank()) {
-                val batchTag = if (entry.batchNumber > 0) " · باتش ${entry.batchNumber}" else ""
+                val batchTag = if (entry.batchNumber > 0) " · ب${entry.batchNumber}" else ""
                 accountBadgeView.text = "${entry.boundEmail}$batchTag"
                 accountBadgeView.setTextColor(primaryColor)
                 accountIconView.imageTintList = ColorStateList.valueOf(primaryColor)
                 accountBadgeView.alpha = 1.0f
             } else {
-                accountBadgeView.text = "اضغط لربط حساب من البوت"
-                accountBadgeView.setTextColor(Color.GRAY)
-                accountIconView.imageTintList = ColorStateList.valueOf(Color.GRAY)
-                accountBadgeView.alpha = 0.85f
+                accountBadgeView.text = "ربط حساب البوت"
+                accountBadgeView.setTextColor(mutedColor)
+                accountIconView.imageTintList = ColorStateList.valueOf(mutedColor)
+                accountBadgeView.alpha = 0.9f
             }
 
             accountChipView.setOnClickListener {
@@ -191,7 +223,11 @@ class CloneAdapter(
             val modelPrefix = entry.deviceModelSummary.takeIf { it.isNotBlank() }?.let { "$it · " }.orEmpty()
             isolationBadgeView.text = "$modelPrefix$statusLabel"
             isolationBadgeView.setTextColor(
-                if (!isInstalled) Color.GRAY else Color.parseColor("#34D399")
+                when {
+                    !isInstalled -> mutedColor
+                    entry.isQuarantined -> Color.parseColor("#F59E0B")
+                    else -> Color.parseColor("#34D399")
+                }
             )
 
             val iconKey = if (isInstalled) entry.clonePackage else entry.originalPackage
@@ -219,15 +255,19 @@ class CloneAdapter(
             }
 
             val hasApk = item.hasApk
+            val density = itemView.resources.displayMetrics.density
+            val defaultStrokePx = (1f * density).toInt().coerceAtLeast(1)
+            val selectedStrokePx = (2.5f * density).toInt().coerceAtLeast(2)
 
             if (isSelectionMode) {
                 checkBox.visibility = View.VISIBLE
                 checkBox.isChecked = isSelected
-                cardView.strokeWidth = if (isSelected) 4 else 0
-                cardView.strokeColor = ContextCompat.getColor(itemView.context, R.color.cf_primary)
+                cardView.strokeWidth = if (isSelected) selectedStrokePx else defaultStrokePx
+                cardView.strokeColor = if (isSelected) primaryColor else outlineColor
             } else {
                 checkBox.visibility = View.GONE
-                cardView.strokeWidth = 0
+                cardView.strokeWidth = defaultStrokePx
+                cardView.strokeColor = outlineColor
             }
 
             removeBtn.visibility = if (isSelectionMode) View.GONE else View.VISIBLE
@@ -237,7 +277,7 @@ class CloneAdapter(
                 launchBtn.visibility = if (isSelectionMode) View.GONE else View.VISIBLE
                 installBtn.visibility = View.GONE
                 uninstallBtn.visibility = if (isSelectionMode) View.GONE else View.VISIBLE
-                uninstallBtn.text = itemView.context.getString(R.string.button_uninstall)
+                uninstallBtn.contentDescription = itemView.context.getString(R.string.button_uninstall)
                 launchBtn.setOnClickListener { onOpenClick(entry) }
                 uninstallBtn.setOnClickListener { onUninstallClick(entry) }
             } else {
@@ -280,5 +320,17 @@ class CloneAdapter(
             oldItem: CloneItem,
             newItem: CloneItem
         ): Boolean = oldItem == newItem
+    }
+
+    companion object {
+        private val CLONE_INDEX_REGEX = Regex("\\.cf0*(\\d+)$")
+        private val ACCENT_COLORS = intArrayOf(
+            Color.parseColor("#4F46E5"),
+            Color.parseColor("#10B981"),
+            Color.parseColor("#E11D48"),
+            Color.parseColor("#F59E0B"),
+            Color.parseColor("#0EA5E9"),
+            Color.parseColor("#9333EA")
+        )
     }
 }

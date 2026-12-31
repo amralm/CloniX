@@ -7,29 +7,121 @@
     android:background="?android:attr/colorBackground"
     android:orientation="vertical">
 
-    <!-- Top App Bar -->
-    <com.google.android.material.appbar.MaterialToolbar
-        android:id="@+id/toolbar_main"
+    <!-- Modern Branded Top Header -->
+    <LinearLayout
+        android:id="@+id/ll_header_bar"
         android:layout_width="match_parent"
-        android:layout_height="?attr/actionBarSize"
-        android:background="?android:attr/colorBackground"
-        app:title="@string/app_title"
-        app:titleTextAppearance="?attr/textAppearanceHeadlineSmall" />
+        android:layout_height="wrap_content"
+        android:background="?attr/colorSurface"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="16dp"
+        android:paddingTop="12dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="12dp">
+
+        <FrameLayout
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:background="@drawable/bg_brand_icon_gradient">
+
+            <ImageView
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:layout_gravity="center"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_clones"
+                app:tint="@android:color/white" />
+        </FrameLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_marginEnd="8dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tv_header_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/app_title"
+                android:textAlignment="viewStart"
+                android:textColor="?attr/colorOnSurface"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tv_header_subtitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/app_subtitle"
+                android:textAlignment="viewStart"
+                android:textColor="?attr/colorOnSurfaceVariant"
+                android:textSize="11.5sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tv_header_plan_pill"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/bg_pill_emerald"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="4dp"
+            android:text="PRO"
+            android:textColor="@color/eplus_emerald_bright"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_header_theme_toggle"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:contentDescription="@string/pref_theme"
+            android:insetLeft="0dp"
+            android:insetTop="0dp"
+            android:insetRight="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            app:backgroundTint="?attr/colorSurfaceContainerHigh"
+            app:cornerRadius="12dp"
+            app:icon="@drawable/ic_theme_toggle"
+            app:iconGravity="textStart"
+            app:iconPadding="0dp"
+            app:iconSize="18dp"
+            app:iconTint="@color/eplus_amber" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:alpha="0.45"
+        android:background="?attr/colorOutline" />
 
     <!-- Live In-App Clone Progress Card (Always visible across tabs while forging/installing) -->
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/card_live_clone_progress"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginStart="14dp"
-        android:layout_marginEnd="14dp"
-        android:layout_marginBottom="8dp"
+        android:layout_marginStart="16dp"
+        android:layout_marginTop="10dp"
+        android:layout_marginEnd="16dp"
+        android:layout_marginBottom="4dp"
         android:visibility="gone"
-        app:cardBackgroundColor="?attr/colorSurfaceContainerHigh"
-        app:cardCornerRadius="16dp"
-        app:cardElevation="3dp"
+        app:cardBackgroundColor="?attr/colorPrimaryContainer"
+        app:cardCornerRadius="18dp"
+        app:cardElevation="2dp"
         app:strokeColor="?attr/colorPrimary"
-        app:strokeWidth="1dp">
+        app:strokeWidth="1.2dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -38,7 +130,7 @@
             android:paddingStart="14dp"
             android:paddingTop="12dp"
             android:paddingEnd="14dp"
-            android:paddingBottom="11dp">
+            android:paddingBottom="10dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -53,7 +145,7 @@
                     android:layout_marginEnd="10dp"
                     android:indeterminate="true"
                     app:indicatorColor="?attr/colorPrimary"
-                    app:indicatorSize="20dp"
+                    app:indicatorSize="18dp"
                     app:trackThickness="2.5dp" />
 
                 <TextView
@@ -64,8 +156,9 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:text="جاري إنشاء النسخة…"
+                    android:textAlignment="viewStart"
                     android:textColor="?attr/colorOnSurface"
-                    android:textSize="14sp"
+                    android:textSize="13.5sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -75,14 +168,14 @@
                     android:layout_marginStart="8dp"
                     android:text="0%"
                     android:textColor="?attr/colorPrimary"
-                    android:textSize="12.5sp"
+                    android:textSize="12sp"
                     android:textStyle="bold" />
 
                 <ImageView
                     android:id="@+id/btn_clone_prog_dismiss"
                     android:layout_width="24dp"
                     android:layout_height="24dp"
-                    android:layout_marginStart="8dp"
+                    android:layout_marginStart="6dp"
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="إغلاق"
                     android:padding="3dp"
@@ -96,13 +189,13 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="9dp"
-                android:layout_marginBottom="7dp"
+                android:layout_marginBottom="6dp"
                 android:max="100"
                 android:progress="2"
                 app:indicatorColor="?attr/colorPrimary"
                 app:trackColor="?attr/colorOutline"
-                app:trackCornerRadius="4dp"
-                app:trackThickness="7dp" />
+                app:trackCornerRadius="6dp"
+                app:trackThickness="6dp" />
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -118,14 +211,15 @@
                     android:ellipsize="end"
                     android:maxLines="2"
                     android:text="جاري التحضير…"
+                    android:textAlignment="viewStart"
                     android:textColor="?attr/colorOnSurfaceVariant"
-                    android:textSize="12.2sp" />
+                    android:textSize="11.5sp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btn_clone_prog_open_tab"
                     style="@style/Widget.Material3.Button.TextButton"
                     android:layout_width="wrap_content"
-                    android:layout_height="34dp"
+                    android:layout_height="32dp"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:minWidth="0dp"
@@ -133,12 +227,12 @@
                     android:paddingStart="10dp"
                     android:paddingEnd="10dp"
                     android:text="عرض النسخ"
-                    android:textSize="12sp" />
+                    android:textSize="11.5sp" />
             </LinearLayout>
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
 
-    <!-- Main Content Container with Tabs -->
+    <!-- Main Content Container with 3 Tabs -->
     <FrameLayout
         android:id="@+id/fragment_container"
         android:layout_width="match_parent"
@@ -146,14 +240,14 @@
         android:layout_weight="1">
 
         <include
-            android:id="@+id/tab_apps_view"
-            layout="@layout/tab_apps"
+            android:id="@+id/tab_clones_view"
+            layout="@layout/tab_clones"
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
 
         <include
-            android:id="@+id/tab_clones_view"
-            layout="@layout/tab_clones"
+            android:id="@+id/tab_apps_view"
+            layout="@layout/tab_apps"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:visibility="gone" />
@@ -166,12 +260,20 @@
             android:visibility="gone" />
     </FrameLayout>
 
-    <!-- Bottom Navigation Bar (MUI3) -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:alpha="0.45"
+        android:background="?attr/colorOutline" />
+
+    <!-- Bottom Navigation Bar (Material 3) -->
     <com.google.android.material.bottomnavigation.BottomNavigationView
         android:id="@+id/bottom_navigation"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        app:elevation="8dp"
+        android:background="?attr/colorSurface"
+        app:elevation="0dp"
+        app:itemActiveIndicatorStyle="@style/Widget.Material3.BottomNavigationView.ActiveIndicator"
         app:labelVisibilityMode="labeled"
         app:menu="@menu/bottom_nav_menu" />
 </LinearLayout>

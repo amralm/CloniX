@@ -14,8 +14,26 @@
         <item name="colorOnSurface">@color/eplus_on_surface_light</item>
         <item name="colorOnSurfaceVariant">@color/eplus_on_surface_variant_light</item>
         <item name="colorOutline">@color/eplus_outline_light</item>
-        <item name="android:statusBarColor">@color/eplus_bg_light</item>
-        <item name="android:navigationBarColor">@color/eplus_bg_light</item>
+        <item name="android:statusBarColor">@color/eplus_surface_light</item>
+        <item name="android:navigationBarColor">@color/eplus_surface_light</item>
         <item name="android:windowLightStatusBar">true</item>
+        <item name="bottomSheetDialogTheme">@style/Theme.CloneForge.BottomSheetDialog</item>
+    </style>
+
+    <style name="Theme.CloneForge.BottomSheetDialog" parent="ThemeOverlay.Material3.BottomSheetDialog">
+        <item name="bottomSheetStyle">@style/Widget.CloneForge.BottomSheet</item>
+    </style>
+
+    <style name="Widget.CloneForge.BottomSheet" parent="Widget.Material3.BottomSheet.Modal">
+        <item name="backgroundTint">?attr/colorSurfaceContainer</item>
+        <item name="shapeAppearance">@style/ShapeAppearance.CloneForge.TopRounded</item>
+    </style>
+
+    <style name="ShapeAppearance.CloneForge.TopRounded" parent="ShapeAppearance.Material3.LargeComponent">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSizeTopLeft">28dp</item>
+        <item name="cornerSizeTopRight">28dp</item>
+        <item name="cornerSizeBottomLeft">0dp</item>
+        <item name="cornerSizeBottomRight">0dp</item>
     </style>
 </resources>
