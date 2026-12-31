@@ -1,4 +1,4 @@
-<!-- Drop-in E-Plus Cloner Android Card + Unified Neon Intro for https://eplus-bot.pages.dev/ -->
+<!-- Drop-in E-Plus Cloner Android Card + Unified Neon Intro for https://ebotplus.online/ -->
 <link rel="stylesheet" href="./eplus-neon-intro.css" />
 
 <section class="eplus-cloner-card" id="eplus-cloner-download">
@@ -18,7 +18,7 @@
     <span class="eplus-pill">أندرويد 9 – 16</span>
   </div>
 
-  <a id="epc-download-btn" class="eplus-dl-btn" href="https://rewards-admin-panel-production.onrender.com/api/public/cloner/manifest" target="_blank" rel="noopener">
+  <a id="epc-download-btn" class="eplus-dl-btn" href="https://api.ebotplus.online/api/public/cloner/manifest" target="_blank" rel="noopener">
     تحميل E-Plus Cloner APK
   </a>
   <p id="epc-meta" style="margin:12px 0 0;color:#64748b;font-size:11px;font-family:monospace;">
@@ -28,7 +28,7 @@
 
 <script>
 (async function hydrateEPlusClonerCard() {
-  const API = "https://rewards-admin-panel-production.onrender.com";
+  const API = "https://api.ebotplus.online";
   try {
     const res = await fetch(API + "/api/public/download/latest", { cache: "no-store" });
     const data = await res.json();

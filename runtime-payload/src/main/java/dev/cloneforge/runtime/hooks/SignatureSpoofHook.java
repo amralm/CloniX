@@ -7,11 +7,15 @@ import android.os.Build;
 import android.util.ArraySet;
 import android.util.Log;
 
+import java.io.ByteArrayInputStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.security.PublicKey;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
 
 /**
  * Subsystem 1 — APK Signature & Integrity Spoofing (Spec §5.1).
@@ -299,23 +303,44 @@ public final class SignatureSpoofHook {
         // Legacy signatures array (still honored by many licence SDKs).
         pkgInfo.signatures = new Signature[]{mFakeSignature};
 
-        // Android 9+ signingInfo via internal SigningDetails construction.
+        // Android 9+ signingInfo via internal SigningDetails construction (never overwrite with null).
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             try {
-                pkgInfo.signingInfo = buildSpoofedSigningInfo(mFakeSignature);
+                SigningInfo spoofed = buildSpoofedSigningInfo(mFakeSignature);
+                if (spoofed != null) {
+                    pkgInfo.signingInfo = spoofed;
+                }
             } catch (Throwable t) {
                 Log.w(TAG, "signingInfo spoof failed; signatures[] spoof still in place", t);
             }
         }
     }
 
+    private static ArraySet<PublicKey> extractPublicKeys(Signature sig) {
+        ArraySet<PublicKey> keys = new ArraySet<>();
+        if (sig == null) {
+            return keys;
+        }
+        try {
+            CertificateFactory cf = CertificateFactory.getInstance("X.509");
+            X509Certificate cert = (X509Certificate) cf.generateCertificate(
+                    new ByteArrayInputStream(sig.toByteArray()));
+            if (cert != null && cert.getPublicKey() != null) {
+                keys.add(cert.getPublicKey());
+            }
+        } catch (Throwable ignored) {
+        }
+        return keys;
+    }
+
     /**
-     * Builds a SigningInfo whose backing SigningDetails carries our (original app's) certificate.
-     * Framework constructor layouts vary across API 28–35; we probe three known shapes.
+     * Builds a SigningInfo whose backing SigningDetails carries our (original app's) certificate
+     * and extracted X.509 PublicKey set. Probes Android 9–16 SigningDetails constructor layouts.
      */
     private SigningInfo buildSpoofedSigningInfo(Signature sig) throws Exception {
         final Signature[] sigArray = new Signature[]{sig};
         final int SIGNING_BLOCK_V3 = 3;
+        final ArraySet<PublicKey> publicKeys = extractPublicKeys(sig);
 
         Class<?> signingDetailsClass;
         try {
@@ -328,20 +353,30 @@ public final class SignatureSpoofHook {
         for (Constructor<?> ctor : signingDetailsClass.getDeclaredConstructors()) {
             ctor.setAccessible(true);
             Class<?>[] paramTypes = ctor.getParameterTypes();
-            if (paramTypes.length == 4
+            if (paramTypes.length == 5
+                    && paramTypes[0] == Signature[].class
+                    && paramTypes[1] == int.class
+                    && paramTypes[2] == ArraySet.class
+                    && paramTypes[3] == Signature[].class
+                    && paramTypes[4] == int[].class) {
+                // API 33–35 shape: (Signature[] sigs, int scheme, ArraySet<PublicKey> keys, Signature[] past, int[] caps)
+                signingDetailsInstance = ctor.newInstance(
+                        sigArray, SIGNING_BLOCK_V3, publicKeys, sigArray, new int[]{0x1F});
+                break;
+            } else if (paramTypes.length == 4
                     && paramTypes[0] == Signature[].class
                     && paramTypes[1] == int.class
                     && paramTypes[2] == ArraySet.class
                     && paramTypes[3] == Signature[].class) {
                 signingDetailsInstance =
-                        ctor.newInstance(sigArray, SIGNING_BLOCK_V3, new ArraySet<>(), sigArray);
+                        ctor.newInstance(sigArray, SIGNING_BLOCK_V3, publicKeys, sigArray);
                 break;
             } else if (paramTypes.length == 3
                     && paramTypes[0] == Signature[].class
                     && paramTypes[1] == int.class
                     && (paramTypes[2] == android.util.ArraySet.class || paramTypes[2] == java.util.Set.class)) {
-                // API 28–29 shape: (Signature[] signatures, int schemeVersion, Set<Signature> pastCerts)
-                signingDetailsInstance = ctor.newInstance(sigArray, SIGNING_BLOCK_V3, null);
+                // API 28–29 shape: (Signature[] signatures, int schemeVersion, Set<PublicKey> keys)
+                signingDetailsInstance = ctor.newInstance(sigArray, SIGNING_BLOCK_V3, publicKeys);
                 break;
             } else if (paramTypes.length == 2
                     && paramTypes[0] == Signature[].class
@@ -349,7 +384,6 @@ public final class SignatureSpoofHook {
                 signingDetailsInstance = ctor.newInstance(sigArray, SIGNING_BLOCK_V3);
                 break;
             } else if (paramTypes.length == 1 && paramTypes[0] == Signature[].class) {
-                // Some builds expose (Signature[] pastSigningCertificates) via UNKNOWN static value.
                 signingDetailsInstance = ctor.newInstance((Object) sigArray);
                 break;
             }
@@ -393,6 +427,8 @@ public final class SignatureSpoofHook {
         return pkg.startsWith("com.eplusbot.cloner")
                 || pkg.startsWith("dev.cloneforge")
                 || (pkg.startsWith(mOriginalPkg + ".cf") && !pkg.equals(mClonePkg))
+                || pkg.equals("com.azure.authenticator")
+                || pkg.equals("com.microsoft.windowsintune.companyportal")
                 || pkg.startsWith("com.bluestacks.")
                 || pkg.startsWith("com.bignox.")
                 || pkg.startsWith("com.microvirt.")

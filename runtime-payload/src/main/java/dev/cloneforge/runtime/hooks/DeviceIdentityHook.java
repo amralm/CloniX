@@ -41,6 +41,9 @@ public final class DeviceIdentityHook {
     private static volatile String sRealBuildId = Build.ID;
     private static volatile String sRealManufacturer = Build.MANUFACTURER;
     private static volatile String sRealBrand = Build.BRAND;
+    private static volatile String sOrigPkg = "";
+    private static volatile String sClonePkg = "";
+    private static volatile Method sWebViewLoadUrl2Backup = null;
 
     private static final Map<Object, String> sBinderDescriptorCache =
             Collections.synchronizedMap(new WeakHashMap<>());
@@ -314,6 +317,8 @@ public final class DeviceIdentityHook {
             return;
         }
         sInitialized = true;
+        sClonePkg = clonePkg != null ? clonePkg : "";
+        sOrigPkg = origPkg != null ? origPkg : "";
         try {
             File f = new File(filesDir, PROFILE_FILE);
             VirtualDeviceProfile loaded = readProfile(f);
@@ -1313,6 +1318,76 @@ public final class DeviceIdentityHook {
             Log.w(TAG, "identity hook System.getProperty failed (skipped)", t);
         }
 
+        // 10a. WebView.loadUrl X-Requested-With header & URLConnection clone-package sanitization
+        // Prevents rewards.bing.com / login.live.com from observing X-Requested-With: <orig>.cfNNN
+        if (sOrigPkg != null && !sOrigPkg.isEmpty()
+                && sClonePkg != null && !sClonePkg.isEmpty()
+                && !sOrigPkg.equals(sClonePkg)) {
+            try {
+                Class<?> wv = Class.forName("android.webkit.WebView");
+                Method loadUrl2 = wv.getDeclaredMethod("loadUrl", String.class, Map.class);
+                Hooker loadUrl2Hooker = Hooker.hook(loadUrl2, (hooker, args) -> {
+                    if (args != null && args.length >= 3 && args[1] instanceof String
+                            && isHttpOrHttpsUrl((String) args[1])) {
+                        Object[] copy = args.clone();
+                        Map<?, ?> existing = (args[2] instanceof Map) ? (Map<?, ?>) args[2] : null;
+                        copy[2] = buildSanitizedWebViewHeaders(existing, sClonePkg, sOrigPkg);
+                        return hooker.invokeBackup(copy);
+                    }
+                    return hooker.invokeBackup(args);
+                });
+                if (loadUrl2Hooker != null) {
+                    sWebViewLoadUrl2Backup = loadUrl2Hooker.backup;
+                    installedCount++;
+                }
+
+                Method loadUrl1 = wv.getDeclaredMethod("loadUrl", String.class);
+                if (Hooker.hook(loadUrl1, (hooker, args) -> {
+                    Method backup2 = sWebViewLoadUrl2Backup;
+                    if (backup2 != null && args != null && args.length >= 2
+                            && args[0] != null && args[1] instanceof String
+                            && isHttpOrHttpsUrl((String) args[1])) {
+                        Map<String, String> hdrs = buildSanitizedWebViewHeaders(null, sClonePkg, sOrigPkg);
+                        try {
+                            return backup2.invoke(args[0], args[1], hdrs);
+                        } catch (java.lang.reflect.InvocationTargetException ite) {
+                            Throwable cause = ite.getCause();
+                            if (cause != null) throw cause;
+                            throw ite;
+                        }
+                    }
+                    return hooker.invokeBackup(args);
+                }) != null) {
+                    installedCount++;
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "identity hook WebView.loadUrl failed (skipped)", t);
+            }
+
+            try {
+                Class<?> urlConnCls = Class.forName("java.net.URLConnection");
+                for (String propMethod : new String[]{"setRequestProperty", "addRequestProperty"}) {
+                    Method m = urlConnCls.getDeclaredMethod(propMethod, String.class, String.class);
+                    if (Hooker.hook(m, (hooker, args) -> {
+                        if (args != null && args.length >= 3 && args[2] instanceof String) {
+                            String origVal = (String) args[2];
+                            String cleanVal = sanitizeHttpHeaderValue(origVal, sClonePkg, sOrigPkg);
+                            if (cleanVal != null && !cleanVal.equals(origVal)) {
+                                Object[] copy = args.clone();
+                                copy[2] = cleanVal;
+                                return hooker.invokeBackup(copy);
+                            }
+                        }
+                        return hooker.invokeBackup(args);
+                    }) != null) {
+                        installedCount++;
+                    }
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "identity hook URLConnection requestProperty failed (skipped)", t);
+            }
+        }
+
         // 10b. BinderProxy.transact: intercept GMS AdvertisingId & Play InstallReferrer IPC
         try {
             Class<?> bpCls = Class.forName("android.os.BinderProxy");
@@ -1499,6 +1574,67 @@ public final class DeviceIdentityHook {
         }
     }
 
+    public static boolean isHttpOrHttpsUrl(String url) {
+        if (url == null) return false;
+        return url.regionMatches(true, 0, "https://", 0, 8)
+                || url.regionMatches(true, 0, "http://", 0, 7);
+    }
+
+    public static String sanitizeHttpHeaderValue(String value, String clonePkg, String origPkg) {
+        if (value == null || clonePkg == null || clonePkg.isEmpty()
+                || origPkg == null || origPkg.isEmpty() || clonePkg.equals(origPkg)) {
+            return value;
+        }
+        return value.contains(clonePkg) ? value.replace(clonePkg, origPkg) : value;
+    }
+
+    public static Map<String, String> buildSanitizedWebViewHeaders(
+            Map<?, ?> existing, String clonePkg, String origPkg) {
+        Map<String, String> out = new HashMap<>();
+        boolean hasXRequestedWith = false;
+        if (existing != null) {
+            for (Map.Entry<?, ?> entry : existing.entrySet()) {
+                if (entry.getKey() == null || entry.getValue() == null) continue;
+                String k = String.valueOf(entry.getKey());
+                String v = sanitizeHttpHeaderValue(String.valueOf(entry.getValue()), clonePkg, origPkg);
+                if ("x-requested-with".equalsIgnoreCase(k)) {
+                    hasXRequestedWith = true;
+                    if (v == null || v.isEmpty() || (clonePkg != null && v.equals(clonePkg))) {
+                        v = origPkg;
+                    }
+                }
+                out.put(k, v);
+            }
+        }
+        if (!hasXRequestedWith && origPkg != null && !origPkg.isEmpty()) {
+            out.put("X-Requested-With", origPkg);
+        }
+        return out;
+    }
+
+    public static String sanitizeUserAgentCore(
+            String ua, String release, String model, String buildId,
+            String clonePkg, String origPkg) {
+        if (ua == null || ua.isEmpty()) {
+            return ua;
+        }
+        String out = ua;
+        int start = out.indexOf("(Linux; Android ");
+        if (start >= 0 && release != null && model != null && buildId != null) {
+            int end = out.indexOf(')', start);
+            if (end > start) {
+                // Preserve "; wv" ONLY when the original UA actually carried it (keep native OkHttp/Sapphire UAs intact)
+                String origSeg = out.substring(start, end + 1);
+                boolean hadWv = origSeg.contains("; wv") || origSeg.contains(";wv");
+                String replacement = "(Linux; Android " + release + "; " + model
+                        + " Build/" + buildId + (hadWv ? "; wv)" : ")");
+                out = out.substring(0, start) + replacement + out.substring(end + 1);
+            }
+        }
+        out = sanitizeHttpHeaderValue(out, clonePkg, origPkg);
+        return out;
+    }
+
     private static String sanitizeUserAgent(String ua, VirtualDeviceProfile p) {
         if (p == null) {
             return ua;
@@ -1506,16 +1642,7 @@ public final class DeviceIdentityHook {
         if (ua == null || ua.isEmpty()) {
             return p.userAgent;
         }
-        String out = ua;
-        int start = out.indexOf("(Linux; Android ");
-        if (start >= 0 && p.release != null && p.model != null && p.buildId != null) {
-            int end = out.indexOf(')', start);
-            if (end > start) {
-                String replacement = "(Linux; Android " + p.release + "; " + p.model
-                        + " Build/" + p.buildId + "; wv)";
-                out = out.substring(0, start) + replacement + out.substring(end + 1);
-            }
-        }
+        String out = sanitizeUserAgentCore(ua, p.release, p.model, p.buildId, sClonePkg, sOrigPkg);
         if (sRealModel != null && sRealModel.length() >= 3 && p.model != null) {
             out = out.replace(sRealModel, p.model);
         }

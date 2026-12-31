@@ -152,7 +152,7 @@ async function main() {
         });
     }
 
-    const serverUrl = (process.env.LICENSE_SERVER_URL || 'https://rewards-admin-panel-production.onrender.com').replace(/\/+$/, '');
+    const serverUrl = (process.env.LICENSE_SERVER_URL || 'https://api.ebotplus.online').replace(/\/+$/, '');
     const adminKey = process.env.LICENSE_ADMIN_KEY || '';
     if (adminKey) {
         const res = await postJson(

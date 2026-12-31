@@ -84,10 +84,11 @@ class CloneForgePipeline(
             val bundle = ApkIngestor(context).ingestInstalledPackage(targetPackage, cloneIndex)
             stagingDir = bundle.stagingDir
 
-            // Keep a pristine copy of the ORIGINAL, unmutated base.apk only when
-            // compactStorage is disabled (saves ~50% APK/storage size per clone).
+            // Always include pristine original base.apk for com.microsoft.bing (or when compactStorage=false)
+            // so native C++ integrity checks (libOneAuth / Bing) see the untampered V2/V3 signing block.
+            val requiresOriginApk = !compactStorage || targetPackage.equals("com.microsoft.bing", ignoreCase = true)
             val originApkBin = File(stagingDir, "origin_apk.bin")
-            if (!compactStorage) {
+            if (requiresOriginApk) {
                 bundle.baseApk.copyTo(originApkBin, overwrite = true)
             }
 
@@ -167,7 +168,7 @@ class CloneForgePipeline(
                     serverProfileFile.writeText(serverProfileJson, Charsets.UTF_8)
                     put("assets/cloneforge/server_profile.json", serverProfileFile)
                 }
-                if (!compactStorage && originApkBin.isFile) {
+                if (requiresOriginApk && originApkBin.isFile) {
                     put(CfConstants.APK_ASSET_ORIGIN_APK, originApkBin)
                 }
             }

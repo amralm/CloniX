@@ -119,4 +119,93 @@ public class RuntimeHooksHardeningTest {
                 PackageNameRouter.routeIdentifierPackage("android", "com.microsoft.bing", "com.microsoft.bing.cf001")
         );
     }
+
+    @Test
+    public void cloneLeaseGuard_usesCanonicalEbotplusVerifyUrl() throws Exception {
+        java.lang.reflect.Field f = dev.cloneforge.runtime.engine.CloneLeaseGuard.class.getDeclaredField("VERIFY_URL");
+        f.setAccessible(true);
+        String verifyUrl = (String) f.get(null);
+        assertEquals("https://api.ebotplus.online/api/license/verify", verifyUrl);
+        assertFalse(verifyUrl.toLowerCase().contains("onrender.com"));
+    }
+
+    @Test
+    public void packageNameRouter_stopsAtImmediateCallerAndProtectsWebView() {
+        String orig = "com.microsoft.bing";
+        String clone = "com.microsoft.bing.cf001";
+
+        // 1. App caller on main Looper thread MUST receive origPkg (NOT fall through to android.os.Looper!)
+        StackTraceElement[] appOnMainThread = new StackTraceElement[]{
+                new StackTraceElement("java.lang.Thread", "getStackTrace", "Thread.java", 1),
+                new StackTraceElement("dev.cloneforge.runtime.hooks.PackageNameRouter", "decideStackAwarePackageName", "PackageNameRouter.java", 180),
+                new StackTraceElement("LSPHooker_getPackageName", "callback", "LSPHooker", 1),
+                new StackTraceElement("android.app.ContextImpl", "getPackageName", "ContextImpl.java", 100),
+                new StackTraceElement("android.content.ContextWrapper", "getPackageName", "ContextWrapper.java", 100),
+                new StackTraceElement("com.microsoft.bing.rewards.RedeemBridge", "getClientAppId", "RedeemBridge.java", 42),
+                new StackTraceElement("android.os.Handler", "dispatchMessage", "Handler.java", 106),
+                new StackTraceElement("android.os.Looper", "loop", "Looper.java", 230),
+                new StackTraceElement("android.app.ActivityThread", "main", "ActivityThread.java", 7000)
+        };
+        assertEquals(orig, PackageNameRouter.decideForStack(appOnMainThread, orig, clone));
+
+        // 2. Chromium WebView caller MUST receive clonePkg so sandboxed_process never crashes
+        StackTraceElement[] chromiumCaller = new StackTraceElement[]{
+                new StackTraceElement("android.app.ContextImpl", "getPackageName", "ContextImpl.java", 100),
+                new StackTraceElement("org.chromium.base.BuildInfo", "getHostPackageName", "BuildInfo.java", 55),
+                new StackTraceElement("com.microsoft.bing.MainActivity", "onCreate", "MainActivity.java", 20)
+        };
+        assertEquals(clone, PackageNameRouter.decideForStack(chromiumCaller, orig, clone));
+
+        // 3. Framework internal ContextImpl.getFilesDir & GMS callers MUST receive clonePkg
+        StackTraceElement[] contextFilesDir = new StackTraceElement[]{
+                new StackTraceElement("android.app.ContextImpl", "getPackageName", "ContextImpl.java", 100),
+                new StackTraceElement("android.app.ContextImpl", "getFilesDir", "ContextImpl.java", 550),
+                new StackTraceElement("com.microsoft.bing.MainActivity", "onCreate", "MainActivity.java", 20)
+        };
+        assertEquals(clone, PackageNameRouter.decideForStack(contextFilesDir, orig, clone));
+
+        StackTraceElement[] gmsCaller = new StackTraceElement[]{
+                new StackTraceElement("android.app.ContextImpl", "getPackageName", "ContextImpl.java", 100),
+                new StackTraceElement("com.google.android.gms.common.GoogleApiAvailability", "isPlayServicesAvailable", "Gms.java", 10)
+        };
+        assertEquals(clone, PackageNameRouter.decideForStack(gmsCaller, orig, clone));
+    }
+
+    @Test
+    public void deviceIdentityHook_sanitizesWebViewHeadersAndPreservesBingUserAgent() {
+        String orig = "com.microsoft.bing";
+        String clone = "com.microsoft.bing.cf001";
+
+        assertTrue(DeviceIdentityHook.isHttpOrHttpsUrl("https://rewards.bing.com/redeem"));
+        assertTrue(DeviceIdentityHook.isHttpOrHttpsUrl("http://bing.com"));
+        assertFalse(DeviceIdentityHook.isHttpOrHttpsUrl("javascript:void(0)"));
+        assertFalse(DeviceIdentityHook.isHttpOrHttpsUrl("about:blank"));
+
+        // Injects X-Requested-With: com.microsoft.bing when absent
+        Map<String, String> h1 = DeviceIdentityHook.buildSanitizedWebViewHeaders(null, clone, orig);
+        assertEquals(orig, h1.get("X-Requested-With"));
+
+        // Rewrites clone package leak in X-Requested-With and custom headers while keeping unrelated headers
+        Map<String, String> incoming = new HashMap<>();
+        incoming.put("X-Requested-With", clone);
+        incoming.put("X-Client-App", "Bing/" + clone);
+        incoming.put("Accept-Language", "en-US");
+        Map<String, String> h2 = DeviceIdentityHook.buildSanitizedWebViewHeaders(incoming, clone, orig);
+        assertEquals(orig, h2.get("X-Requested-With"));
+        assertEquals("Bing/" + orig, h2.get("X-Client-App"));
+        assertEquals("en-US", h2.get("Accept-Language"));
+
+        // Preserves Sapphire token AND does not inject "; wv" when not originally present
+        String nativeBingUa = "Mozilla/5.0 (Linux; Android 13; M2010J19SG Build/TKQ1) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36 Sapphire/28.5.4209";
+        String cleanNative = DeviceIdentityHook.sanitizeUserAgentCore(nativeBingUa, "15", "SM-S921B", "AP3A", clone, orig);
+        assertTrue(cleanNative.contains("Sapphire/28.5.4209"));
+        assertTrue(cleanNative.contains("(Linux; Android 15; SM-S921B Build/AP3A)"));
+        assertFalse(cleanNative.contains("; wv)"));
+
+        // Preserves "; wv" when originally present in WebView UA
+        String wvBingUa = "Mozilla/5.0 (Linux; Android 13; M2010J19SG Build/TKQ1; wv) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36 BingSapphire/28.5";
+        String cleanWv = DeviceIdentityHook.sanitizeUserAgentCore(wvBingUa, "15", "SM-S921B", "AP3A", clone, orig);
+        assertTrue(cleanWv.contains("(Linux; Android 15; SM-S921B Build/AP3A; wv)"));
+        assertTrue(cleanWv.contains("BingSapphire/28.5"));
+    }
 }

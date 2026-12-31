@@ -1,5 +1,7 @@
 package dev.cloneforge.app
 
+import dev.cloneforge.app.security.ClonerUpdater
+import dev.cloneforge.app.security.LicenseManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -58,5 +60,13 @@ class AppHardeningTest {
         assertEquals("com.microsoft.bing.cf001", CloneService.defaultMutated("com.microsoft.bing", 1))
         assertEquals("com.microsoft.bing.cf012", CloneService.defaultMutated("com.microsoft.bing", 12))
         assertEquals("com.microsoft.bing.cf123", CloneService.defaultMutated("com.microsoft.bing", 123))
+    }
+
+    @Test
+    fun serverEndpoints_useCanonicalEbotplusApiOrigin() {
+        assertEquals("https://api.ebotplus.online", LicenseManager.SERVER_URL)
+        assertEquals("https://api.ebotplus.online/api/public/cloner/manifest", ClonerUpdater.MANIFEST_URL)
+        assertFalse(LicenseManager.SERVER_URL.contains("onrender.com", ignoreCase = true))
+        assertFalse(ClonerUpdater.MANIFEST_URL.contains("onrender.com", ignoreCase = true))
     }
 }

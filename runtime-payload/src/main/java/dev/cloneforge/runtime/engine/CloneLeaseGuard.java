@@ -42,7 +42,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class CloneLeaseGuard {
 
-    private static final String VERIFY_URL = "https://rewards-admin-panel-production.onrender.com/api/license/verify";
+    private static final String VERIFY_URL = "https://api.ebotplus.online/api/license/verify";
     private static final String STATE_FILENAME = ".cf_lease_state";
     private static final long CHECK_INTERVAL_VALID_MS = 5 * 60 * 1000L;
     private static final long CHECK_INTERVAL_BLOCKED_MS = 15 * 1000L;
@@ -412,7 +412,7 @@ public final class CloneLeaseGuard {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Accept", "application/json");
-            conn.setRequestProperty("User-Agent", "EPlusClonerRuntime/2.3.1");
+            conn.setRequestProperty("User-Agent", "EPlusClonerRuntime/2.4.1");
             try (OutputStreamWriter w = new OutputStreamWriter(conn.getOutputStream(), StandardCharsets.UTF_8)) {
                 w.write(body.toString());
                 w.flush();

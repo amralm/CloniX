@@ -34,8 +34,13 @@ public final class PackageNameRouter {
             "android.",
             "com.android.",
             "androidx.core.app.",
+            "androidx.core.content.",
             "androidx.work.",
-            "com.google.android.gms.common.internal.",
+            "androidx.browser.",
+            "androidx.credentials.",
+            "org.chromium.",
+            "com.google.android.webview.",
+            "com.google.android.gms.",
     };
 
     /** Frames belonging to us or to the LSPlant-generated stub — never treated as callers. */
@@ -43,6 +48,8 @@ public final class PackageNameRouter {
             "dev.cloneforge.runtime.",
             "LSPHooker_",          // Info.generated_class_name (must match lsplant_bridge.cpp)
             "java.lang.reflect.",  // backup reflection bridge
+            "java.lang.Thread",
+            "dalvik.system.",
     };
 
     private static String sOrigPkg = null;
@@ -182,36 +189,48 @@ public final class PackageNameRouter {
             stack = Thread.currentThread().getStackTrace();
         } catch (Throwable ignored) {
         }
+        return decideForStack(stack, sOrigPkg, sClonePkg);
+    }
+
+    /**
+     * Stateless, unit-testable immediate-caller package router.
+     * Stops at the FIRST non-delegating caller frame so app callers (e.g. Bing / MSAL / OneAuth)
+     * reliably receive {@code origPkg} instead of falling through to Looper/ActivityThread frames,
+     * while framework, Binder, GMS, and Chromium WebView callers receive the UID-bound {@code clonePkg}.
+     */
+    public static String decideForStack(StackTraceElement[] stack, String origPkg, String clonePkg) {
         if (stack != null) {
-            for (int i = 1; i < stack.length; i++) {
+            for (int i = 0; i < stack.length; i++) {
                 StackTraceElement frame = stack[i];
+                if (frame == null) {
+                    continue;
+                }
                 String cls = frame.getClassName();
                 String method = frame.getMethodName();
                 if (cls == null || isIgnoredFrame(cls)) {
                     continue;
                 }
-                // If ContextImpl called getPackageName() internally from another method
-                // (e.g. getExternalFilesDirs, getExternalCacheDirs, sendBroadcast, etc.):
-                if (cls.equals("android.app.ContextImpl")) {
-                    if (!"getPackageName".equals(method) && !"getOpPackageName".equals(method) && !"getBasePackageName".equals(method)) {
-                        return sClonePkg;
+                // Context delegation self-frames: keep climbing only for getPackageName wrappers;
+                // any other ContextImpl/ContextWrapper/ContextThemeWrapper method (e.g. getFilesDir,
+                // sendBroadcast, getExternalFilesDirs) is a framework operation needing clonePkg.
+                if (cls.equals("android.app.ContextImpl")
+                        || cls.equals("android.content.ContextWrapper")
+                        || cls.equals("android.view.ContextThemeWrapper")) {
+                    if ("getPackageName".equals(method)
+                            || "getOpPackageName".equals(method)
+                            || "getBasePackageName".equals(method)) {
+                        continue;
                     }
-                    continue; // Skip the getPackageName self-frame
+                    return clonePkg;
                 }
-                // If ContextWrapper called getPackageName() from another method:
-                if (cls.equals("android.content.ContextWrapper")) {
-                    if (!"getPackageName".equals(method) && !"getOpPackageName".equals(method) && !"getBasePackageName".equals(method)) {
-                        return sClonePkg;
-                    }
-                    continue; // Skip ContextWrapper.getPackageName delegation
-                }
-                // Any other system framework class caller (NotificationManager, AlarmManager, etc.):
+                // First real caller frame reached — decide immediately without walking down to Looper.
                 if (isSystemClassName(cls)) {
-                    return sClonePkg;
+                    return clonePkg;
                 }
+                return origPkg;
             }
         }
-        return sOrigPkg;
+        return origPkg;
     }
 
     private static boolean isIgnoredFrame(String className) {

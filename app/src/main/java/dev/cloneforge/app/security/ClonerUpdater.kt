@@ -39,8 +39,8 @@ object ClonerUpdater {
         val message: String = ""
     )
 
-    private const val MANIFEST_URL =
-        "https://rewards-admin-panel-production.onrender.com/api/public/cloner/manifest"
+    internal const val MANIFEST_URL =
+        "https://api.ebotplus.online/api/public/cloner/manifest"
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private val isChecking = AtomicBoolean(false)
     private val isDownloading = AtomicBoolean(false)

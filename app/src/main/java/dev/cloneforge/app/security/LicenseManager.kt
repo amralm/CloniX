@@ -30,7 +30,7 @@ import java.util.TimeZone
  */
 object LicenseManager {
 
-    private const val SERVER_URL = "https://rewards-admin-panel-production.onrender.com"
+    internal const val SERVER_URL = "https://api.ebotplus.online"
     private const val PREFS_NAME = "eplus_cloner_license_v1"
     private const val KEY_LICENSE = "license_key"
     private const val KEY_PLAN = "plan"
@@ -661,7 +661,7 @@ object LicenseManager {
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=utf-8")
                     setRequestProperty("Accept", "application/json")
-                    setRequestProperty("User-Agent", "EPlusCloner/2.3.1")
+                    setRequestProperty("User-Agent", "EPlusCloner/2.4.1")
                 }
                 OutputStreamWriter(conn.outputStream, StandardCharsets.UTF_8).use {
                     it.write(payloadStr)
