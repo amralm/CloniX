@@ -1,5 +1,6 @@
 package dev.cloneforge.app
 
+import android.content.Intent
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -31,7 +32,9 @@ object CloneBus {
         val sessionId: Int,
         val apkPath: String? = null,
         /** 1-based step position within the current batch (1..totalClones), 0 when unspecified. */
-        val stepIndex: Int = 0
+        val stepIndex: Int = 0,
+        /** Foreground-launchable PackageInstaller confirmation Intent for STATUS_PENDING_USER_ACTION. */
+        val confirmIntent: Intent? = null
     )
 
     private val _events = MutableSharedFlow<CloneProgressEvent>(
@@ -48,6 +51,9 @@ object CloneBus {
     val latest: StateFlow<CloneProgressEvent?> = _latest
 
     private val activeJobCount = AtomicInteger(0)
+
+    @Volatile
+    var mainActivityInForeground: Boolean = false
 
     val activeJobRunning: Boolean
         get() = activeJobCount.get() > 0

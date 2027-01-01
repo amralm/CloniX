@@ -47,10 +47,12 @@ class InstallStatusReceiver : BroadcastReceiver() {
                     intent, Intent.EXTRA_INTENT, Intent::class.java
                 )?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 val confirmPendingIntent = if (confirm != null) {
-                    try {
-                        pkgContext.startActivity(confirm)
-                    } catch (t: Throwable) {
-                        Log.w(TAG, "cannot open install confirm dialog directly (BAL)", t)
+                    if (!CloneBus.mainActivityInForeground) {
+                        try {
+                            pkgContext.startActivity(confirm)
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "cannot open install confirm dialog directly (BAL)", t)
+                        }
                     }
                     PendingIntent.getActivity(
                         pkgContext,
@@ -72,7 +74,8 @@ class InstallStatusReceiver : BroadcastReceiver() {
                         finished = false,
                         success = false,
                         mutatedPackage = mutatedPkg,
-                        sessionId = sessionId
+                        sessionId = sessionId,
+                        confirmIntent = confirm
                     )
                 )
                 post(

@@ -48,6 +48,7 @@ import com.google.android.material.textfield.TextInputEditText
 import dev.cloneforge.app.security.CloneIsolationGuard
 import dev.cloneforge.app.security.CloudAccountsStore
 import dev.cloneforge.app.security.LicenseManager
+import dev.cloneforge.patcher.installer.ClonePackageInstaller
 import dev.cloneforge.patcher.installer.RootHelper
 import dev.cloneforge.patcher.installer.ShizukuInstaller
 import rikka.shizuku.Shizuku
@@ -192,6 +193,7 @@ class MainActivity : AppCompatActivity() {
     private var awaitingUnknownSourcesReturn: Boolean = false
     private var isUpdatingSettingsUi: Boolean = false
     private var lastHandledBusEvent: CloneBus.CloneProgressEvent? = null
+    private var lastConfirmSessionIdLaunched: Int = -1
 
     // Live Clone Progress State
     private var cloneProgressTickerJob: Job? = null
@@ -691,7 +693,7 @@ class MainActivity : AppCompatActivity() {
                         if (isFinishing || isDestroyed) return@withContext
                         exitClonesSelectionMode()
                         for (item in installable) {
-                            launchDirectApkViewIntent(File(item.entry.apkPath))
+                            launchCloneEntryInstall(item.entry)
                         }
                     }
                 } else {
@@ -706,7 +708,7 @@ class MainActivity : AppCompatActivity() {
                         exitClonesSelectionMode()
                         if (grantedSilently && packageManager.canRequestPackageInstalls()) {
                             for (entry in entriesToInstall) {
-                                launchDirectApkViewIntent(File(entry.apkPath))
+                                launchCloneEntryInstall(entry)
                             }
                         } else {
                             pendingDirectInstallEntries = entriesToInstall
@@ -1197,6 +1199,15 @@ class MainActivity : AppCompatActivity() {
     private fun onCloneBusEventUi(event: CloneBus.CloneProgressEvent) {
         if (event === lastHandledBusEvent) return
         lastHandledBusEvent = event
+        val confirmIntent = event.confirmIntent
+        if (confirmIntent != null && event.sessionId > 0 && event.sessionId != lastConfirmSessionIdLaunched) {
+            lastConfirmSessionIdLaunched = event.sessionId
+            runCatching {
+                startActivity(confirmIntent)
+            }.onFailure { t ->
+                Log.w(TAG, "Unable to open PackageInstaller confirm dialog from MainActivity", t)
+            }
+        }
         cloneAutoHideJob?.cancel()
         val labelBase = event.labelPrefix.ifBlank { event.targetPackage.ifBlank { "النسخة" } }
         val stepPos = if (event.stepIndex > 0) event.stepIndex else event.cloneIndex
@@ -1333,7 +1344,7 @@ class MainActivity : AppCompatActivity() {
             if (directList.isNotEmpty()) {
                 pendingDirectInstallEntries = emptyList()
                 for (entry in directList) {
-                    launchDirectApkViewIntent(File(entry.apkPath))
+                    launchCloneEntryInstall(entry)
                 }
                 return
             }
@@ -1346,8 +1357,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onPause() {
+        CloneBus.mainActivityInForeground = false
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        CloneBus.mainActivityInForeground = true
         if (!LicenseManager.hasActiveInMemoryLease()) {
             kickToActivation("انتهت الجلسة — جاري إعادة التحقق من المفتاح")
             return
@@ -1891,7 +1908,7 @@ class MainActivity : AppCompatActivity() {
                 if (canInstall) {
                     withContext(Dispatchers.Main) {
                         if (!isFinishing && !isDestroyed) {
-                            launchDirectApkViewIntent(apkFile)
+                            launchCloneEntryInstall(entry)
                         }
                     }
                 } else {
@@ -1903,7 +1920,7 @@ class MainActivity : AppCompatActivity() {
                     withContext(Dispatchers.Main) {
                         if (isFinishing || isDestroyed) return@withContext
                         if (grantedSilently && packageManager.canRequestPackageInstalls()) {
-                            launchDirectApkViewIntent(apkFile)
+                            launchCloneEntryInstall(entry)
                         } else {
                             pendingDirectInstallEntries = listOf(entry)
                             openUnknownAppSourcesScreen()
@@ -1912,6 +1929,44 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    /**
+     * Installs a saved clone APK bundle. For Split-APK apps (e.g., Microsoft Bing with
+     * ABI + density splits), ALWAYS uses an atomic multi-APK PackageInstaller session so
+     * Google Play Protect receives every required split instead of rejecting with -22.
+     */
+    private fun launchCloneEntryInstall(entry: CloneHistoryStore.CloneEntry) {
+        val baseApk = File(entry.apkPath)
+        if (!baseApk.isFile) return
+        val splits = findSavedSplitApks(baseApk)
+        if (splits.isNotEmpty()) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                runCatching {
+                    ClonePackageInstaller(applicationContext).installCloneBundle(
+                        mutatedPackageName = entry.clonePackage,
+                        signedBaseApk = baseApk,
+                        signedSplitApks = splits,
+                        silent = false,
+                        appLabel = entry.cloneLabel,
+                        origPackageName = entry.originalPackage
+                    )
+                }.onFailure { t ->
+                    Log.w(TAG, "Multi-APK PackageInstaller session failed for ${entry.clonePackage}", t)
+                    withContext(Dispatchers.Main) {
+                        if (!isFinishing && !isDestroyed) {
+                            Toast.makeText(
+                                this@MainActivity,
+                                "تعذر بدء تثبيت حزمة النسخة (${t.message ?: "خطأ"})",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                }
+            }
+            return
+        }
+        launchDirectApkViewIntent(baseApk)
     }
 
     private fun launchDirectApkViewIntent(apkFile: File) {
